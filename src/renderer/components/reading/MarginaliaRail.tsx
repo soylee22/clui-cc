@@ -1,16 +1,19 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 import { useReadingStore } from '../../stores/readingStore'
 import { MarginCard } from './MarginCard'
 
 /**
  * Right-rail marginalia. For the current chapter, lists all margin pins,
  * highlights, and resonance annotations anchored to paragraph IDs within
- * the chapter. Pins are grouped by paragraph_id (pid) so two pins on the
- * same paragraph cluster together.
+ * the chapter. Scrolls the active annotation into view + pulses it when
+ * it changes — driven from inline-mark clicks in BookColumn.
  */
 export function MarginaliaRail() {
   const annotations = useReadingStore((s) => s.annotations)
   const chapterNumber = useReadingStore((s) => s.chapterNumber)
+  const activeId = useReadingStore((s) => s.activeAnnotationId)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const lastPulsedId = useRef<string | null>(null)
 
   const chapterPins = useMemo(() => {
     if (chapterNumber == null) return []
@@ -20,6 +23,25 @@ export function MarginaliaRail() {
       .filter((a) => a.paragraph_id.startsWith(prefix))
       .sort((a, b) => a.paragraph_id.localeCompare(b.paragraph_id) || a.created.localeCompare(b.created))
   }, [annotations, chapterNumber])
+
+  // When activeId changes (including clicks from inline marks), scroll
+  // the matching margin card into view and run the pulse animation once.
+  useEffect(() => {
+    if (!activeId) return
+    if (lastPulsedId.current === activeId) return
+    const root = rootRef.current
+    if (!root) return
+    const card = root.querySelector<HTMLElement>(`[data-annotation-id="${activeId}"]`)
+    if (!card) return
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    card.classList.remove('is-pulsing')
+    // Re-trigger animation by forcing reflow.
+    void card.offsetWidth
+    card.classList.add('is-pulsing')
+    lastPulsedId.current = activeId
+    const t = setTimeout(() => card.classList.remove('is-pulsing'), 800)
+    return () => clearTimeout(t)
+  }, [activeId])
 
   if (chapterNumber == null) {
     return (
@@ -32,13 +54,13 @@ export function MarginaliaRail() {
   if (!chapterPins.length) {
     return (
       <div className="reading-margin-empty">
-        <p>No annotations on this chapter yet. Pre-annotation arrives in Step&nbsp;6.</p>
+        <p>No annotations on this chapter yet. Pre-annotation run will populate this rail shortly.</p>
       </div>
     )
   }
 
   return (
-    <div className="reading-margin-rail">
+    <div className="reading-margin-rail" ref={rootRef}>
       {chapterPins.map((a) => (
         <MarginCard key={a.id} annotation={a} />
       ))}
