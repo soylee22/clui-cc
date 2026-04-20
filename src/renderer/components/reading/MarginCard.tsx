@@ -1,15 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch } from '@phosphor-icons/react'
+import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch, Sparkle } from '@phosphor-icons/react'
 import type { Annotation, MarginRegister } from '../../stores/readingStore'
 import { useReadingStore } from '../../stores/readingStore'
 
 /** Render margin body as markdown so Claude's *italic*, **bold**, inline
  * `code`, and list markers come through as real formatting instead of
- * raw asterisks. Wiki-link chips ([[slug]]) are still extracted into
- * the dedicated chip row from the annotation's wiki_links array when
- * the pre-annotator provided one. */
+ * raw asterisks. */
 function MarginMarkdown({ children }: { children: string }) {
   if (!children) return null
   return (
@@ -19,10 +17,6 @@ function MarginMarkdown({ children }: { children: string }) {
   )
 }
 
-/**
- * Visual treatment per register. Chatty is warm/informal, scholarly is
- * the default paper/serif, corrective is the accent-coloured pushback.
- */
 const REGISTER_META: Record<MarginRegister, { label: string; Icon: typeof Coffee }> = {
   chatty: { label: 'chatty', Icon: Coffee },
   scholarly: { label: 'scholarly', Icon: BookOpen },
@@ -39,6 +33,12 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
   const pendingId = useReadingStore((s) => s.dialogue.pendingAnnotationId)
   const streaming = useReadingStore((s) => s.streamingReplies[annotation.id])
   const expanded = activeAnnotationId === annotation.id
+  const isReplying = pendingId === annotation.id
+  const anyReplyInFlight = pendingId !== null
+
+  const thread = annotation.thread ?? []
+  const hasThread = thread.length > 0
+  const streamingText = streaming ?? ''
 
   if (annotation.type === 'highlight') {
     return (
@@ -62,16 +62,19 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
           )}
         </div>
         <blockquote className="margin-card-excerpt">{annotation.text_span?.excerpt ?? ''}</blockquote>
+
+        {(expanded || hasThread) && (
+          <ThreadView thread={thread} streamingText={isReplying ? streamingText : null} />
+        )}
+
         {expanded && (
-          <div className="margin-card-thread" onClick={(e) => e.stopPropagation()}>
-            <textarea
-              className="margin-card-reply"
-              placeholder="Your note on this highlight…"
-              rows={2}
-              defaultValue={annotation.note ?? ''}
-              onBlur={(e) => { void updateAnnotation(annotation.id, { note: e.target.value }) }}
-            />
-          </div>
+          <HighlightComposer
+            annotation={annotation}
+            disabled={anyReplyInFlight}
+            isSelfReplying={isReplying}
+            onSaveNote={(text) => void updateAnnotation(annotation.id, { note: text })}
+            onAskClaude={(text) => replyToAnnotation(annotation.id, text)}
+          />
         )}
       </div>
     )
@@ -86,12 +89,6 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
     const chapter = parseInt(m[1], 10)
     return m[2] ? `Ch ${chapter} · ¶${parseInt(m[2], 10)}` : `Ch ${chapter}`
   }
-
-  const isReplying = pendingId === annotation.id
-  const anyReplyInFlight = pendingId !== null
-  const thread = annotation.thread ?? []
-  const hasThread = thread.length > 0
-  const streamingText = streaming ?? ''
 
   return (
     <div
@@ -137,6 +134,7 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
           annotationId={annotation.id}
           disabled={anyReplyInFlight}
           isSelfReplying={isReplying}
+          placeholder="reply to Claude · ⌘↵"
           onSubmit={(t) => replyToAnnotation(annotation.id, t)}
         />
       )}
@@ -146,8 +144,6 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
 
 function ThreadView({ thread, streamingText }: { thread: Annotation['thread']; streamingText: string | null }) {
   const rawTurns = thread ?? []
-  // Drop orphan empty Claude turns from failed past replies. Keep the
-  // streaming placeholder only when we're actively replying right now.
   const turns = rawTurns.filter((t, i) => {
     if (t.role === 'claude' && !t.text) {
       const isLastTurn = i === rawTurns.length - 1
@@ -181,17 +177,18 @@ function ReplyComposer({
   annotationId,
   disabled,
   isSelfReplying,
+  placeholder,
   onSubmit,
 }: {
   annotationId: string
   disabled: boolean
   isSelfReplying: boolean
+  placeholder: string
   onSubmit: (text: string) => void | Promise<void>
 }) {
   const [value, setValue] = useState('')
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
-  // Focus the composer when Lee opens this card.
   useEffect(() => {
     if (!disabled) ref.current?.focus()
   }, [annotationId, disabled])
@@ -210,18 +207,16 @@ function ReplyComposer({
     }
   }
 
-  const placeholder = isSelfReplying
-    ? 'waiting on Claude…'
-    : disabled
-      ? 'reply in progress on another card…'
-      : 'reply to Claude · ⌘↵'
+  const ph = isSelfReplying ? 'waiting on Claude…'
+    : disabled ? 'reply in progress on another card…'
+    : placeholder
 
   return (
     <div className="margin-card-thread margin-card-composer" onClick={(e) => e.stopPropagation()}>
       <textarea
         ref={ref}
         className="margin-card-reply"
-        placeholder={placeholder}
+        placeholder={ph}
         rows={2}
         value={value}
         disabled={disabled}
@@ -236,6 +231,90 @@ function ReplyComposer({
         aria-label="Send reply"
       >
         {isSelfReplying ? <CircleNotch size={14} className="margin-thread-spinner" /> : <PaperPlaneTilt size={14} weight="fill" />}
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Composer for Lee's own highlight cards. Two modes in one input:
+ *   - Type a thought and blur → saved as a private note.
+ *   - Click the ✨ button or ⌘↵ → Claude replies in a thread, like on a
+ *     Claude-initiated margin pin. Seed text becomes the first Lee turn.
+ */
+function HighlightComposer({
+  annotation,
+  disabled,
+  isSelfReplying,
+  onSaveNote,
+  onAskClaude,
+}: {
+  annotation: Annotation
+  disabled: boolean
+  isSelfReplying: boolean
+  onSaveNote: (text: string) => void
+  onAskClaude: (text: string) => void | Promise<void>
+}) {
+  const [value, setValue] = useState(annotation.note ?? '')
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+  const initialRef = useRef(annotation.note ?? '')
+
+  useEffect(() => {
+    if (!disabled) ref.current?.focus()
+  }, [annotation.id, disabled])
+
+  const ask = () => {
+    const t = value.trim()
+    if (!t) return
+    // Save whatever Lee typed as a note too, so it's preserved alongside
+    // the thread he's about to open.
+    if (t !== initialRef.current) onSaveNote(t)
+    void onAskClaude(t)
+    setValue('')
+    initialRef.current = ''
+  }
+
+  const onBlur = () => {
+    if (disabled) return
+    if (value !== initialRef.current) {
+      onSaveNote(value)
+      initialRef.current = value
+    }
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault()
+      ask()
+    }
+  }
+
+  const placeholder = isSelfReplying ? 'waiting on Claude…'
+    : disabled ? 'reply in progress on another card…'
+    : 'note to self · ⌘↵ to ask Claude'
+
+  return (
+    <div className="margin-card-thread margin-card-composer" onClick={(e) => e.stopPropagation()}>
+      <textarea
+        ref={ref}
+        className="margin-card-reply"
+        placeholder={placeholder}
+        rows={2}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+      />
+      <button
+        type="button"
+        className="margin-card-submit"
+        onClick={(e) => { e.stopPropagation(); ask() }}
+        disabled={disabled || !value.trim()}
+        aria-label="Ask Claude about this highlight"
+        title="Ask Claude about this highlight"
+      >
+        {isSelfReplying ? <CircleNotch size={14} className="margin-thread-spinner" /> : <Sparkle size={14} weight="fill" />}
       </button>
     </div>
   )

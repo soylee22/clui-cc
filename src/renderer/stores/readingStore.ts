@@ -153,6 +153,12 @@ interface ReadingState {
    * glance whether broadcasts are reaching this window. */
   dialogueDebug: { eventsSeen: number; lastEventType: string; lastTabId: string; matchedPending: number }
 
+  // ─── Autosave ───
+  /** ISO timestamp of the last successful distil-to-wiki, or null. */
+  lastSavedAt: string | null
+  /** True while a distil is in flight. */
+  savingNow: boolean
+
   // ─── Actions ───
   loadLibrary: () => Promise<void>
   reloadLibrary: () => Promise<void>
@@ -239,6 +245,26 @@ function buildReplyUserPrompt(ann: Annotation, paragraphText: string, leeReply: 
     .join('\n\n')
   const paragraphBit = paragraphText ? `\nFull paragraph (for context):\n> ${paragraphText.replace(/\n+/g, ' ')}\n` : ''
   const register = ann.register ?? 'scholarly'
+
+  // Lee-initiated highlight (no Claude annotation yet): he highlighted a
+  // clause and is asking you to engage with it. Different prompt shape.
+  if (ann.type === 'highlight' || ann.source === 'lee') {
+    return [
+      `Lee highlighted a clause in the book and is starting a margin thread with you about it.`,
+      `Paragraph id: ${ann.paragraph_id}`,
+      ``,
+      `The clause Lee highlighted:`,
+      `> ${ann.text_span?.excerpt ?? '(no excerpt)'}`,
+      paragraphBit,
+      priorExchange ? `\nPrior reply thread:\n${priorExchange}\n` : '',
+      `Lee's question or thought:`,
+      `> ${leeReply}`,
+      ``,
+      `Respond in a scholarly register unless Lee's tone makes another register clearly more appropriate. 30-120 words. Engage directly with what Lee asked and with the specific clause — don't drift into generic book themes.`,
+    ].filter(Boolean).join('\n')
+  }
+
+  // Claude-initiated margin pin: Lee is replying to your prior annotation.
   return [
     `Annotation register: ${register.toUpperCase()}`,
     `Paragraph id: ${ann.paragraph_id}`,
@@ -342,6 +368,8 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   dialogue: { tabId: null, pendingAnnotationId: null, pendingRequestId: null },
   streamingReplies: {},
   dialogueDebug: { eventsSeen: 0, lastEventType: '-', lastTabId: '-', matchedPending: 0 },
+  lastSavedAt: null,
+  savingNow: false,
 
   loadLibrary: async () => {
     const [books, library] = await Promise.all([
@@ -359,6 +387,9 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   },
 
   closeBook: () => {
+    // Fire a final distil before wiping the active book so this session's
+    // last thoughts make it to the wiki even without the 3-min autosave tick.
+    void get().distilToWiki()
     set({
       activeSlug: null,
       meta: null,
@@ -691,10 +722,15 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   distilToWiki: async () => {
     const slug = get().activeSlug
     if (!slug) return { ok: false, error: 'no active book' }
+    set({ savingNow: true })
     try {
-      return await window.clui.readingDistilToWiki(slug)
+      const result = await window.clui.readingDistilToWiki(slug)
+      if (result.ok) set({ lastSavedAt: new Date().toISOString() })
+      return result
     } catch (e) {
       return { ok: false, error: (e as Error).message }
+    } finally {
+      set({ savingNow: false })
     }
   },
 }))

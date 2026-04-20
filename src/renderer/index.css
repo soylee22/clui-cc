@@ -363,6 +363,8 @@ html[data-clui-mode="reading"] #root {
 .reading-palette-chip:hover {
   border-color: var(--reading-accent);
 }
+.reading-autosave-chip.is-saving { color: var(--reading-ink-faint); }
+.reading-autosave-chip.is-error { color: #B53E3E; border-color: #B53E3E; }
 .reading-debug-chip {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 10px;

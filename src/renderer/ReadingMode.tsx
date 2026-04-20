@@ -32,6 +32,16 @@ function savePalette(p: ReadingPalette): void {
   try { localStorage.setItem(PALETTE_STORAGE_KEY, p) } catch {}
 }
 
+function formatSavedRelative(iso: string): string {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return 'recently'
+  const delta = Date.now() - t
+  if (delta < 10_000) return 'just now'
+  if (delta < 60_000) return `${Math.round(delta / 1000)}s ago`
+  if (delta < 3_600_000) return `${Math.round(delta / 60_000)}m ago`
+  return `${Math.round(delta / 3_600_000)}h ago`
+}
+
 /**
  * Reading mode — third mode alongside pill `App` and `AppShell`.
  * Entry points: library screen when no book is active, three-column
@@ -42,7 +52,7 @@ export default function ReadingMode() {
   const setSystemTheme = useThemeStore((s) => s.setSystemTheme)
   const [tocCollapsed, setTocCollapsed] = useState(false)
   const [palette, setPalette] = useState<ReadingPalette>(() => loadPalette())
-  const [distilStatus, setDistilStatus] = useState<'idle' | 'saving' | 'ok' | 'error'>('idle')
+  const [distilError, setDistilError] = useState(false)
 
   useEffect(() => {
     const html = document.documentElement
@@ -67,6 +77,8 @@ export default function ReadingMode() {
   const addBookIsOpen = useReadingStore((s) => s.addBook.isOpen)
   const closeBook = useReadingStore((s) => s.closeBook)
   const distilToWiki = useReadingStore((s) => s.distilToWiki)
+  const lastSavedAt = useReadingStore((s) => s.lastSavedAt)
+  const savingNow = useReadingStore((s) => s.savingNow)
 
   useReadingDialogue()
 
@@ -91,12 +103,34 @@ export default function ReadingMode() {
 
   void voice // keep voice subscription live for the chip
 
-  const handleDistil = async () => {
-    setDistilStatus('saving')
+  // Periodic autosave while a book is open. Every 3 minutes the
+  // current session's annotations are distilled into the wiki page.
+  // Cheap: idempotent append with a dated section per run.
+  useEffect(() => {
+    if (!activeSlug) return
+    const id = window.setInterval(() => { void distilToWiki() }, 3 * 60 * 1000)
+    return () => window.clearInterval(id)
+  }, [activeSlug, distilToWiki])
+
+  // Save once on book close as a guarantee the final thoughts make it.
+  useEffect(() => {
+    const handler = () => { if (activeSlug) void distilToWiki() }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [activeSlug, distilToWiki])
+
+  const handleManualSave = async () => {
     const result = await distilToWiki()
-    setDistilStatus(result.ok ? 'ok' : 'error')
-    setTimeout(() => setDistilStatus('idle'), 2400)
+    if (!result.ok) {
+      setDistilError(true)
+      setTimeout(() => setDistilError(false), 3000)
+    }
   }
+
+  const autosaveLabel = savingNow ? 'saving…'
+    : distilError ? 'save failed'
+    : lastSavedAt ? `saved ${formatSavedRelative(lastSavedAt)}`
+    : 'unsaved'
 
   const showLibrary = !activeSlug
   const showReader = !!activeSlug
@@ -145,14 +179,14 @@ export default function ReadingMode() {
         {showReader && (
           <button
             type="button"
-            className="reading-header-chip reading-palette-chip"
-            onClick={handleDistil}
-            disabled={distilStatus === 'saving'}
-            aria-label="Save this session to wiki"
-            title="Distil annotations to wiki/references/<book>.md"
+            className={`reading-header-chip reading-palette-chip reading-autosave-chip ${distilError ? 'is-error' : ''} ${savingNow ? 'is-saving' : ''}`}
+            onClick={() => void handleManualSave()}
+            disabled={savingNow}
+            aria-label="Autosaves to wiki; click to force a save"
+            title="Autosaves to wiki/references/<book>.md every 3 minutes. Click to save now."
           >
             <FloppyDisk size={12} weight="duotone" style={{ marginRight: 6, verticalAlign: -2 }} />
-            {distilStatus === 'saving' ? 'saving…' : distilStatus === 'ok' ? 'saved' : distilStatus === 'error' ? 'error' : 'save'}
+            {autosaveLabel}
           </button>
         )}
         <button
