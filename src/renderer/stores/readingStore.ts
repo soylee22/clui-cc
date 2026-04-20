@@ -452,6 +452,15 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     const userPrompt = buildReplyUserPrompt(ann, paragraphText, trimmed, priorThread)
     const projectPath = await resolveReadingProjectPath()
 
+    // Watchdog: if neither text_chunk nor task_complete arrives within
+    // 120s, finalize the reply as failed rather than hang forever.
+    const watchdog = setTimeout(() => {
+      const s = get()
+      if (s.dialogue.pendingRequestId === requestId) {
+        void s.finalizePendingReply(true)
+      }
+    }, 120_000)
+
     try {
       await window.clui.prompt(tabId, requestId, {
         prompt: userPrompt,
@@ -462,6 +471,8 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     } catch (e) {
       console.error('reading: reply submit failed', e)
       await get().finalizePendingReply(true)
+    } finally {
+      clearTimeout(watchdog)
     }
   },
 
@@ -479,10 +490,9 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
         ts: new Date().toISOString(),
         text: errored && !streamed ? '[reply failed — check the pill window for details]' : streamed,
       }
-      await get().updateAnnotation(pendingId, {
-        thread: newThread,
-        source: 'claude-reply',
-      } as Partial<Annotation>)
+      // Leave `source` as-is (pre-annotation stays pre-annotation); the
+      // thread turns carry their own role labels.
+      await get().updateAnnotation(pendingId, { thread: newThread })
     }
     set((s) => {
       const { [pendingId]: _, ...rest } = s.streamingReplies

@@ -78,7 +78,7 @@ const PILL_BOTTOM_MARGIN = 24
 // ─── Broadcast to renderer ───
 
 function broadcast(channel: string, ...args: unknown[]): void {
-  for (const w of [mainWindow, appWindow]) {
+  for (const w of [mainWindow, appWindow, readingWindow]) {
     if (w && !w.isDestroyed()) {
       w.webContents.send(channel, ...args)
     }
