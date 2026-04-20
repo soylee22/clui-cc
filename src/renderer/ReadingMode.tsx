@@ -91,6 +91,8 @@ export default function ReadingMode() {
 
   const activeChapter = manifest?.chapters.find((c) => c.number === chapterNumber) ?? null
 
+  void voice // keep voice subscription live; chip renders it below
+
   return (
     <div className="reading-root">
       <header className="reading-header">
@@ -114,6 +116,7 @@ export default function ReadingMode() {
             </>
           )}
         </div>
+        <DialogueDebugChip />
         <button
           type="button"
           className="reading-header-chip reading-palette-chip"
@@ -136,6 +139,24 @@ export default function ReadingMode() {
           <MarginaliaRail />
         </aside>
       </div>
+    </div>
+  )
+}
+
+/** Small diagnostic chip in the header showing the state of the
+ * Claude-dialogue event pipeline. Lets us tell at a glance whether
+ * the reading window is receiving broadcasts and whether any of them
+ * matched the pending reply tab. */
+function DialogueDebugChip() {
+  const debug = useReadingStore((s) => s.dialogueDebug)
+  const tabId = useReadingStore((s) => s.dialogue.tabId)
+  const pending = useReadingStore((s) => s.dialogue.pendingAnnotationId)
+  const shortTab = tabId ? tabId.slice(0, 6) : '—'
+  const shortLastTab = debug.lastTabId && debug.lastTabId !== '-' ? debug.lastTabId.slice(0, 6) : '—'
+  const title = `dialogue tab ${tabId ?? '(none)'}\nlast event tab ${debug.lastTabId}\npending ${pending ?? '(none)'}`
+  return (
+    <div className="reading-header-chip reading-debug-chip" title={title}>
+      evt {debug.eventsSeen}/{debug.matchedPending} · tab {shortTab} · last {shortLastTab}:{debug.lastEventType}
     </div>
   )
 }

@@ -119,6 +119,9 @@ interface ReadingState {
    * completes; on task_complete the buffered text is committed to
    * `annotation.thread` and the key is deleted. */
   streamingReplies: Record<string, string>
+  /** Event-bus diagnostics surfaced in the header so we can tell at a
+   * glance whether broadcasts are reaching this window. */
+  dialogueDebug: { eventsSeen: number; lastEventType: string; lastTabId: string; matchedPending: number }
 
   // ─── Actions ───
   loadLibrary: () => Promise<void>
@@ -285,6 +288,7 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   activeAnnotationId: null,
   dialogue: { tabId: null, pendingAnnotationId: null, pendingRequestId: null },
   streamingReplies: {},
+  dialogueDebug: { eventsSeen: 0, lastEventType: '-', lastTabId: '-', matchedPending: 0 },
 
   loadLibrary: async () => {
     const books = await window.clui.readingListBooks()
@@ -410,7 +414,13 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     if (get().dialogue.tabId) return
     try {
       const { tabId } = await window.clui.createTab()
-      window.clui.initSession(tabId)
+      // DO NOT call initSession here. initSession warms the tab at
+      // process.cwd() (~/SecondBrain/clui-cc in dev), which stamps the
+      // tab's claudeSessionId against that project path. Our first real
+      // reply runs at ~/SecondBrain, so Claude's `--resume <sessionId>`
+      // would look in the wrong directory and fail with "No conversation
+      // found". Let the first prompt create the session in the right
+      // project path instead.
       set((s) => ({ dialogue: { ...s.dialogue, tabId } }))
     } catch (e) {
       console.error('reading: initDialogueTab failed', e)

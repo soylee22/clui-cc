@@ -363,6 +363,16 @@ html[data-clui-mode="reading"] #root {
 .reading-palette-chip:hover {
   border-color: var(--reading-accent);
 }
+.reading-debug-chip {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--reading-ink-soft);
+  background: transparent;
+  border-style: dashed;
+  cursor: default;
+}
 
 .reading-grid {
   flex: 1 1 auto;
