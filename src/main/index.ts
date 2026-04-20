@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, dialog, screen, globalShortcut, Tray, Menu, nativeImage, nativeTheme, shell, systemPreferences, session } from 'electron'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { existsSync, readdirSync, statSync, createReadStream } from 'fs'
 import { createInterface } from 'readline'
 import { homedir } from 'os'
@@ -8,7 +8,8 @@ import { ensureSkills, type SkillStatus } from './skills/installer'
 import { fetchCatalog, listInstalled, installPlugin, uninstallPlugin } from './marketplace/catalog'
 import { log as _log, LOG_FILE, flushLogs } from './logger'
 import { getCliEnv } from './cli-env'
-import { listBooks as readingListBooks, loadBook as readingLoadBook, loadChapter as readingLoadChapter, appendSession as readingAppendSession, loadAnnotations as readingLoadAnnotations, saveAnnotations as readingSaveAnnotations, type AnnotationsFile } from './reading'
+import { listBooks as readingListBooks, listBooksWithProgress as readingListBooksWithProgress, loadBook as readingLoadBook, loadChapter as readingLoadChapter, appendSession as readingAppendSession, loadAnnotations as readingLoadAnnotations, saveAnnotations as readingSaveAnnotations, type AnnotationsFile } from './reading'
+import { spawn } from 'node:child_process'
 import { IPC } from '../shared/types'
 import type { RunOptions, NormalizedEvent, EnrichedError } from '../shared/types'
 
@@ -497,6 +498,10 @@ ipcMain.on(IPC.START_WINDOW_DRAG, (event, deltaX: number, deltaY: number) => {
 
 ipcMain.on(IPC.RESET_WINDOW_POSITION, () => {
   resetWindowPosition()
+})
+
+ipcMain.on(IPC.OPEN_READING_WINDOW, () => {
+  toggleReadingWindow()
 })
 
 ipcMain.on(IPC.OPEN_APP_WINDOW, () => {
@@ -1282,6 +1287,213 @@ function shortDescription(full: string): string {
   if (s.length > 140) s = s.slice(0, 137).trimEnd() + '…'
   return s
 }
+
+ipcMain.handle(IPC.READING_LIBRARY, () => {
+  try { return readingListBooksWithProgress() } catch (e) { log(`reading-library: ${String(e)}`); return [] }
+})
+
+ipcMain.handle(IPC.READING_PICK_EPUB, async () => {
+  const win = readingWindow ?? mainWindow ?? appWindow
+  if (!win) return null
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Pick an EPUB',
+    properties: ['openFile'],
+    filters: [{ name: 'EPUB', extensions: ['epub'] }, { name: 'All', extensions: ['*'] }],
+  })
+  if (result.canceled || result.filePaths.length === 0) return null
+  return result.filePaths[0]
+})
+
+/**
+ * Add-book pipeline: spawn book-to-reading to convert the EPUB to
+ * chapterised markdown, then spawn preannotate-chapter.mjs --all.
+ * Streams READING_ADD_BOOK_PROGRESS events for each stage so the
+ * renderer can show a loading screen. Returns the new book's slug on
+ * success (already in the library).
+ */
+ipcMain.handle(IPC.READING_ADD_BOOK, async (
+  _event,
+  opts: { epubPath: string; title: string; author: string; slug: string },
+) => {
+  const { epubPath, title, author, slug } = opts
+  if (!epubPath || !title || !author || !slug) {
+    return { slug: '', error: 'missing required fields' }
+  }
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    return { slug: '', error: 'slug must be kebab-case (a-z, 0-9, -)' }
+  }
+
+  const emit = (evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => {
+    broadcast(IPC.READING_ADD_BOOK_PROGRESS, evt)
+  }
+
+  const scriptsDir = join(__dirname, '../../scripts')
+  const bookToReading = join(scriptsDir, 'book-to-reading.mjs')
+  const preannotate = join(scriptsDir, 'preannotate-chapter.mjs')
+
+  // Stage 1: EPUB → markdown chapters.
+  emit({ stage: 'converting', message: 'Converting EPUB to markdown via pandoc…' })
+  try {
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      const child = spawn('node', [
+        bookToReading,
+        '--epub', epubPath,
+        '--slug', slug,
+        '--title', title,
+        '--author', author,
+      ], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stderrTail = ''
+      child.stdout.on('data', (d) => {
+        const text = d.toString()
+        // book-to-reading emits "Wrote: …" lines per chapter.
+        for (const line of text.split('\n')) {
+          const m = line.match(/Wrote chapter (\d+)/i) || line.match(/ch-(\d+)\.md/)
+          if (m) emit({ stage: 'splitting', message: `Split chapter ${parseInt(m[1], 10)}` })
+        }
+      })
+      child.stderr.on('data', (d) => { stderrTail += d.toString() })
+      child.on('error', rejectPromise)
+      child.on('close', (code) => {
+        if (code === 0) resolvePromise()
+        else rejectPromise(new Error(`book-to-reading exited ${code}: ${stderrTail.slice(-400)}`))
+      })
+    })
+  } catch (e) {
+    const msg = (e as Error).message
+    emit({ stage: 'failed', error: msg })
+    return { slug: '', error: msg }
+  }
+
+  // Stage 2: read manifest so we know how many chapters we're about to preannotate.
+  let totalChapters = 0
+  try {
+    const manifest = readingLoadBook(slug).manifest as { chapters?: Array<unknown> }
+    totalChapters = Array.isArray(manifest.chapters) ? manifest.chapters.length : 0
+  } catch {
+    const msg = 'manifest not produced by book-to-reading'
+    emit({ stage: 'failed', error: msg })
+    return { slug: '', error: msg }
+  }
+  emit({ stage: 'split_complete', total: totalChapters, message: `${totalChapters} chapters ready to annotate.` })
+
+  // Stage 3: pre-annotate every chapter, emitting per-chapter progress
+  // parsed from the script's stderr.
+  emit({ stage: 'annotating', current: 0, total: totalChapters, message: 'Claude is pre-annotating the book…' })
+  try {
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      const child = spawn('node', [preannotate, '--book', slug, '--all', '--replace'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stderrTail = ''
+      child.stderr.on('data', (d) => {
+        const text = d.toString()
+        stderrTail += text
+        const startMatch = text.match(/pre-annotating ch-(\d+)/)
+        if (startMatch) {
+          const n = parseInt(startMatch[1], 10)
+          emit({ stage: 'annotating', current: n, total: totalChapters, message: `Pre-annotating chapter ${n} of ${totalChapters}…` })
+        }
+        const doneMatch = text.match(/wrote (\d+) annotations/)
+        if (doneMatch) {
+          emit({ stage: 'annotating', message: `+${parseInt(doneMatch[1], 10)} annotations written` })
+        }
+      })
+      child.on('error', rejectPromise)
+      child.on('close', (code) => {
+        if (code === 0) resolvePromise()
+        else rejectPromise(new Error(`preannotate exited ${code}: ${stderrTail.slice(-400)}`))
+      })
+    })
+  } catch (e) {
+    const msg = (e as Error).message
+    emit({ stage: 'failed', error: msg })
+    return { slug: '', error: msg }
+  }
+
+  emit({ stage: 'ready', message: `${title} is ready to read.` })
+  return { slug }
+})
+
+/**
+ * Distil the session's annotations into wiki/references/<slug>.md.
+ * Appends a new section with today's date listing highlights, Claude
+ * notes, and reply threads.
+ */
+ipcMain.handle(IPC.READING_DISTIL_TO_WIKI, async (_event, slug: string) => {
+  if (!/^[a-z0-9-]+$/.test(slug)) return { ok: false, error: 'bad slug' }
+  try {
+    const { book } = readingLoadBook(slug)
+    const annotations = readingLoadAnnotations(slug).annotations as Array<{
+      paragraph_id: string
+      type: string
+      register?: string
+      source?: string
+      claude_note?: string
+      note?: string
+      text_span?: { excerpt?: string }
+      thread?: Array<{ role: string; text: string }>
+      wiki_links?: string[]
+    }>
+
+    const today = new Date().toISOString().slice(0, 10)
+    const highlights = annotations.filter((a) => a.type === 'highlight' || a.source === 'lee')
+    const claudeNotes = annotations.filter((a) => a.type === 'margin-pin' && a.source === 'claude-preannotation')
+    const threads = annotations.filter((a) => Array.isArray(a.thread) && a.thread.length > 0)
+
+    const lines: string[] = []
+    lines.push(`\n## [${today}] Reading session — Marginalia\n`)
+    if (highlights.length) {
+      lines.push(`### Highlights (${highlights.length})`)
+      for (const h of highlights) {
+        const ex = h.text_span?.excerpt ?? ''
+        const note = (h.note ?? '').trim()
+        lines.push(`- *${h.paragraph_id}*: "${ex}"${note ? ` — ${note}` : ''}`)
+      }
+      lines.push('')
+    }
+    if (threads.length) {
+      lines.push(`### Exchanges (${threads.length})`)
+      for (const t of threads) {
+        const ex = t.text_span?.excerpt ?? ''
+        lines.push(`- **${t.paragraph_id}** — "${ex}"`)
+        for (const turn of t.thread ?? []) {
+          if (!turn.text) continue
+          lines.push(`    - _${turn.role === 'lee' ? 'Lee' : 'Claude'}:_ ${turn.text.replace(/\n+/g, ' ').trim()}`)
+        }
+      }
+      lines.push('')
+    }
+    if (claudeNotes.length) {
+      const topRegisters = new Map<string, number>()
+      for (const n of claudeNotes) {
+        const reg = n.register ?? 'scholarly'
+        topRegisters.set(reg, (topRegisters.get(reg) ?? 0) + 1)
+      }
+      lines.push(`### Marginalia register mix`)
+      for (const [reg, n] of topRegisters.entries()) {
+        lines.push(`- ${reg}: ${n}`)
+      }
+      lines.push('')
+    }
+
+    const wikiRef = (book.wiki_reference as string | undefined) ?? `wiki/references/${slug}.md`
+    const wikiPath = resolve(join(homedir(), 'SecondBrain', wikiRef.replace(/^~/, '')))
+    const { appendFileSync, existsSync: exists, readFileSync: read, writeFileSync: write } = require('node:fs') as typeof import('node:fs')
+    if (!exists(wikiPath)) {
+      write(wikiPath, `---\ntitle: ${book.title ?? slug}\ntype: reference\ncreated: ${today}\nupdated: ${today}\nsources: []\ntags: [book]\n---\n\n## Summary\n(Bookshelf entry; filled in by Marginalia session flow-back.)\n`)
+    }
+    appendFileSync(wikiPath, lines.join('\n'))
+    // Bump `updated:` frontmatter
+    try {
+      const src = read(wikiPath, 'utf8')
+      const bumped = src.replace(/^updated:\s*\d{4}-\d{2}-\d{2}\s*$/m, `updated: ${today}`)
+      if (bumped !== src) write(wikiPath, bumped)
+    } catch {}
+    return { ok: true, path: wikiPath }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+})
 
 ipcMain.handle(IPC.READING_LIST_BOOKS, () => {
   try { return readingListBooks() } catch (e) { log(`reading-list-books: ${String(e)}`); return [] }

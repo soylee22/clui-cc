@@ -366,6 +366,7 @@ export const IPC = {
   RESET_WINDOW_POSITION: 'clui:reset-window-position',
   IS_VISIBLE: 'clui:is-visible',
   OPEN_APP_WINDOW: 'clui:open-app-window',
+  OPEN_READING_WINDOW: 'clui:open-reading-window',
 
   // Skill provisioning (main → renderer)
   SKILL_STATUS: 'clui:skill-status',
@@ -393,11 +394,16 @@ export const IPC = {
 
   // Reading mode (Marginalia)
   READING_LIST_BOOKS: 'clui:reading-list-books',
+  READING_LIBRARY: 'clui:reading-library',
   READING_LOAD_BOOK: 'clui:reading-load-book',
   READING_LOAD_CHAPTER: 'clui:reading-load-chapter',
   READING_APPEND_SESSION: 'clui:reading-append-session',
   READING_LOAD_ANNOTATIONS: 'clui:reading-load-annotations',
   READING_SAVE_ANNOTATIONS: 'clui:reading-save-annotations',
+  READING_PICK_EPUB: 'clui:reading-pick-epub',
+  READING_ADD_BOOK: 'clui:reading-add-book',
+  READING_ADD_BOOK_PROGRESS: 'clui:reading-add-book-progress',
+  READING_DISTIL_TO_WIKI: 'clui:reading-distil-to-wiki',
 
   // Legacy (kept for backward compat during migration)
   STREAM_EVENT: 'clui:stream-event',

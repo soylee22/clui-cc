@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Terminal, CaretDown, Check, FolderOpen, Plus, X, ShieldCheck, ArrowSquareOut, Lightning, SpeakerHigh } from '@phosphor-icons/react'
+import { Terminal, CaretDown, Check, FolderOpen, Plus, X, ShieldCheck, ArrowSquareOut, Lightning, SpeakerHigh, BookOpen } from '@phosphor-icons/react'
 import { useSessionStore, AVAILABLE_MODELS, getModelDisplayLabel } from '../stores/sessionStore'
 import { usePopoverLayer } from './PopoverLayer'
 import { computePopoverPos } from './popover-pos'
@@ -697,7 +697,7 @@ export function StatusBar() {
         <AutoSpeakToggle />
       </div>
 
-      {/* Right — Open in App + Open in CLI */}
+      {/* Right — Open in App + Reading + Open in CLI */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {document.documentElement.dataset.cluiMode !== 'app' && (
           <button
@@ -708,6 +708,17 @@ export function StatusBar() {
           >
             App
             <ArrowSquareOut size={11} />
+          </button>
+        )}
+        {document.documentElement.dataset.cluiMode !== 'reading' && (
+          <button
+            onClick={() => window.clui.openReadingWindow()}
+            className="flex items-center gap-1 text-[11px] rounded-full px-2 py-0.5 transition-colors"
+            style={{ color: colors.textTertiary }}
+            title="Open Marginalia reading window (⌥⇧R)"
+          >
+            Reading
+            <BookOpen size={11} />
           </button>
         )}
         <button

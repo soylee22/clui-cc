@@ -12,6 +12,32 @@ export interface BookSummary {
   author: string
 }
 
+export interface BookLibraryEntry extends BookSummary {
+  totalChapters: number
+  visitedChapters: number
+  furthestChapter: number | null
+  lastChapter: number | null
+  lastPid: string | null
+  lastOpenedAt: string | null
+  annotationCount: number
+  highlightCount: number
+  threadCount: number
+  totalReadingSeconds: number
+}
+
+export interface AddBookFlowState {
+  isOpen: boolean
+  stage: 'idle' | 'picking' | 'form' | 'converting' | 'splitting' | 'split_complete' | 'annotating' | 'ready' | 'failed'
+  message: string
+  current: number
+  total: number
+  error: string | null
+  epubPath: string | null
+  titleDraft: string
+  authorDraft: string
+  slugDraft: string
+}
+
 export interface ChapterManifestEntry {
   number: number
   title: string
@@ -91,6 +117,10 @@ interface ReadingState {
   // ─── Library ───
   books: BookSummary[]
   booksLoaded: boolean
+  library: BookLibraryEntry[]
+  /** True while an add-book pipeline is running (covers the modal +
+   * loading screen). */
+  addBook: AddBookFlowState
 
   // ─── Active book ───
   activeSlug: string | null
@@ -125,6 +155,8 @@ interface ReadingState {
 
   // ─── Actions ───
   loadLibrary: () => Promise<void>
+  reloadLibrary: () => Promise<void>
+  closeBook: () => void
   openBook: (slug: string) => Promise<void>
   /**
    * Open a chapter. `targetPid` overrides the bookmark-restore — used by
@@ -151,6 +183,14 @@ interface ReadingState {
   replyToAnnotation: (annotationId: string, text: string) => Promise<void>
   finalizePendingReply: (errored?: boolean) => Promise<void>
   cancelPendingReply: () => Promise<void>
+
+  // ─── Add-book flow ───
+  startAddBook: () => Promise<void>
+  cancelAddBook: () => void
+  setAddBookField: (field: 'titleDraft' | 'authorDraft' | 'slugDraft', value: string) => void
+  submitAddBook: () => Promise<void>
+  applyAddBookProgress: (evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => void
+  distilToWiki: () => Promise<{ ok: boolean; path?: string; error?: string }>
 }
 
 // ─── Reading-mode Claude project path ───
@@ -276,6 +316,19 @@ function flushAnnotations(slug: string, annotations: Annotation[]) {
 export const useReadingStore = create<ReadingState>((set, get) => ({
   books: [],
   booksLoaded: false,
+  library: [],
+  addBook: {
+    isOpen: false,
+    stage: 'idle',
+    message: '',
+    current: 0,
+    total: 0,
+    error: null,
+    epubPath: null,
+    titleDraft: '',
+    authorDraft: '',
+    slugDraft: '',
+  },
   activeSlug: null,
   meta: null,
   manifest: null,
@@ -291,8 +344,33 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   dialogueDebug: { eventsSeen: 0, lastEventType: '-', lastTabId: '-', matchedPending: 0 },
 
   loadLibrary: async () => {
-    const books = await window.clui.readingListBooks()
-    set({ books, booksLoaded: true })
+    const [books, library] = await Promise.all([
+      window.clui.readingListBooks(),
+      window.clui.readingLibrary(),
+    ])
+    set({ books, library, booksLoaded: true })
+  },
+
+  reloadLibrary: async () => {
+    try {
+      const library = await window.clui.readingLibrary()
+      set({ library })
+    } catch {}
+  },
+
+  closeBook: () => {
+    set({
+      activeSlug: null,
+      meta: null,
+      manifest: null,
+      chapterNumber: null,
+      chapterMarkdown: null,
+      lastPid: null,
+      annotations: [],
+      activeAnnotationId: null,
+    })
+    // Refresh library so recent-open stats are live.
+    void get().reloadLibrary()
   },
 
   openBook: async (slug) => {
@@ -518,5 +596,105 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     if (!requestId) return
     try { await window.clui.cancel(requestId) } catch {}
     await get().finalizePendingReply(true)
+  },
+
+  // ─── Add-book flow (file pick → convert → preannotate) ─────────
+
+  startAddBook: async () => {
+    set((s) => ({ addBook: { ...s.addBook, isOpen: true, stage: 'picking', error: null } }))
+    try {
+      const epubPath = await window.clui.readingPickEpub()
+      if (!epubPath) {
+        // User cancelled the picker
+        get().cancelAddBook()
+        return
+      }
+      // Prefill title/author/slug from filename best-effort.
+      const filename = epubPath.split('/').pop() ?? ''
+      const nameNoExt = filename.replace(/\.epub$/i, '')
+      const tidy = nameNoExt.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+      const titleDraft = tidy.replace(/\b\w/g, (c) => c.toUpperCase())
+      const slugDraft = nameNoExt.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+      set((s) => ({
+        addBook: {
+          ...s.addBook,
+          stage: 'form',
+          epubPath,
+          titleDraft,
+          authorDraft: '',
+          slugDraft,
+        },
+      }))
+    } catch (e) {
+      set((s) => ({ addBook: { ...s.addBook, stage: 'failed', error: (e as Error).message } }))
+    }
+  },
+
+  cancelAddBook: () => {
+    set({
+      addBook: {
+        isOpen: false,
+        stage: 'idle',
+        message: '',
+        current: 0,
+        total: 0,
+        error: null,
+        epubPath: null,
+        titleDraft: '',
+        authorDraft: '',
+        slugDraft: '',
+      },
+    })
+  },
+
+  setAddBookField: (field, value) => {
+    set((s) => ({ addBook: { ...s.addBook, [field]: value } }))
+  },
+
+  submitAddBook: async () => {
+    const { addBook } = get()
+    if (!addBook.epubPath || !addBook.titleDraft || !addBook.authorDraft || !addBook.slugDraft) return
+    set((s) => ({ addBook: { ...s.addBook, stage: 'converting', message: 'Starting…', current: 0, total: 0, error: null } }))
+    try {
+      const result = await window.clui.readingAddBook({
+        epubPath: addBook.epubPath,
+        title: addBook.titleDraft.trim(),
+        author: addBook.authorDraft.trim(),
+        slug: addBook.slugDraft.trim(),
+      })
+      if (result.error) {
+        set((s) => ({ addBook: { ...s.addBook, stage: 'failed', error: result.error ?? 'unknown error' } }))
+        return
+      }
+      // Pipeline finished — refresh the library, open the new book, close the flow.
+      await get().reloadLibrary()
+      await get().openBook(result.slug)
+      get().cancelAddBook()
+    } catch (e) {
+      set((s) => ({ addBook: { ...s.addBook, stage: 'failed', error: (e as Error).message } }))
+    }
+  },
+
+  applyAddBookProgress: (evt) => {
+    set((s) => ({
+      addBook: {
+        ...s.addBook,
+        stage: (evt.stage as AddBookFlowState['stage']) || s.addBook.stage,
+        message: evt.message ?? s.addBook.message,
+        current: evt.current ?? s.addBook.current,
+        total: evt.total ?? s.addBook.total,
+        error: evt.error ?? s.addBook.error,
+      },
+    }))
+  },
+
+  distilToWiki: async () => {
+    const slug = get().activeSlug
+    if (!slug) return { ok: false, error: 'no active book' }
+    try {
+      return await window.clui.readingDistilToWiki(slug)
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
   },
 }))

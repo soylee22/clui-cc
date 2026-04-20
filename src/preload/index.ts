@@ -40,11 +40,37 @@ export interface CluiAPI {
 
   // ─── Reading mode (Marginalia) ───
   readingListBooks(): Promise<Array<{ slug: string; title: string; author: string }>>
+  readingLibrary(): Promise<Array<{
+    slug: string
+    title: string
+    author: string
+    totalChapters: number
+    visitedChapters: number
+    furthestChapter: number | null
+    lastChapter: number | null
+    lastPid: string | null
+    lastOpenedAt: string | null
+    annotationCount: number
+    highlightCount: number
+    threadCount: number
+    totalReadingSeconds: number
+  }>>
   readingLoadBook(slug: string): Promise<{ slug: string; book: Record<string, unknown>; manifest: Record<string, unknown> }>
   readingLoadChapter(slug: string, file: string): Promise<string>
   readingAppendSession(slug: string, entry: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
   readingLoadAnnotations(slug: string): Promise<{ version: number; book: string; annotations: Array<Record<string, unknown>> }>
   readingSaveAnnotations(slug: string, data: { version: number; book: string; annotations: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string }>
+  /** Pop a file picker for an EPUB. Returns the absolute path, or null
+   * if cancelled. */
+  readingPickEpub(): Promise<string | null>
+  /** Run the add-book pipeline on the given EPUB: convert to chapterised
+   * markdown via book-to-reading, then pre-annotate every chapter. Emits
+   * READING_ADD_BOOK_PROGRESS events throughout. Resolves with the new
+   * book's slug once ready. */
+  readingAddBook(opts: { epubPath: string; title: string; author: string; slug: string }): Promise<{ slug: string; error?: string }>
+  onReadingAddBookProgress(callback: (evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => void): () => void
+  /** Distil the current session's annotations into wiki/references/&lt;book&gt;.md. */
+  readingDistilToWiki(slug: string): Promise<{ ok: boolean; path?: string; error?: string }>
 
   // ─── Window management ───
   resizeHeight(height: number): void
@@ -60,6 +86,8 @@ export interface CluiAPI {
   resetWindowPosition(): void
   /** Open (or focus) the full app window */
   openAppWindow(): void
+  /** Open (or focus) the Marginalia reading window */
+  openReadingWindow(): void
 
   // ─── Event listeners (main → renderer) ───
   onEvent(callback: (tabId: string, event: NormalizedEvent) => void): () => void
@@ -114,11 +142,20 @@ const api: CluiAPI = {
 
   // ─── Reading mode ───
   readingListBooks: () => ipcRenderer.invoke(IPC.READING_LIST_BOOKS),
+  readingLibrary: () => ipcRenderer.invoke(IPC.READING_LIBRARY),
   readingLoadBook: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_BOOK, slug),
   readingLoadChapter: (slug, file) => ipcRenderer.invoke(IPC.READING_LOAD_CHAPTER, { slug, file }),
   readingAppendSession: (slug, entry) => ipcRenderer.invoke(IPC.READING_APPEND_SESSION, { slug, entry }),
   readingLoadAnnotations: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_ANNOTATIONS, slug),
   readingSaveAnnotations: (slug, data) => ipcRenderer.invoke(IPC.READING_SAVE_ANNOTATIONS, { slug, data }),
+  readingPickEpub: () => ipcRenderer.invoke(IPC.READING_PICK_EPUB),
+  readingAddBook: (opts) => ipcRenderer.invoke(IPC.READING_ADD_BOOK, opts),
+  onReadingAddBookProgress: (callback) => {
+    const handler = (_e: Electron.IpcRendererEvent, evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => callback(evt)
+    ipcRenderer.on(IPC.READING_ADD_BOOK_PROGRESS, handler)
+    return () => ipcRenderer.removeListener(IPC.READING_ADD_BOOK_PROGRESS, handler)
+  },
+  readingDistilToWiki: (slug) => ipcRenderer.invoke(IPC.READING_DISTIL_TO_WIKI, slug),
 
   // ─── Window management ───
   resizeHeight: (height) => ipcRenderer.send(IPC.RESIZE_HEIGHT, height),
@@ -132,6 +169,7 @@ const api: CluiAPI = {
     ipcRenderer.send(IPC.START_WINDOW_DRAG, deltaX, deltaY),
   resetWindowPosition: () => ipcRenderer.send(IPC.RESET_WINDOW_POSITION),
   openAppWindow: () => ipcRenderer.send(IPC.OPEN_APP_WINDOW),
+  openReadingWindow: () => ipcRenderer.send(IPC.OPEN_READING_WINDOW),
   setWindowWidth: (width) => ipcRenderer.send(IPC.SET_WINDOW_WIDTH, width),
 
   // ─── Event listeners ───
