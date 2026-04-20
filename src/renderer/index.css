@@ -595,6 +595,40 @@ html[data-clui-mode="reading"] #root {
   color: var(--reading-ink);
   overflow: hidden;
 }
+/* Tighten markdown rendering inside margin bodies and thread turns.
+   Kills the 1em paragraph spacing, keeps italic/bold/code/lists
+   visually compact. */
+.margin-md p {
+  margin: 0 0 0.55em;
+}
+.margin-md p:last-child { margin-bottom: 0; }
+.margin-md em { font-style: italic; }
+.margin-md strong { font-weight: 600; }
+.margin-md code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  background: color-mix(in srgb, var(--reading-paper-rail) 85%, var(--reading-ink) 15%);
+  padding: 0.05em 0.32em;
+  border-radius: 3px;
+}
+.margin-md ul, .margin-md ol {
+  margin: 0.2em 0 0.55em;
+  padding-left: 1.3em;
+}
+.margin-md li { margin: 0.15em 0; }
+.margin-md blockquote {
+  margin: 0.3em 0;
+  padding-left: 0.7em;
+  border-left: 2px solid var(--reading-rule);
+  color: var(--reading-ink-soft);
+  font-style: italic;
+}
+.margin-md a {
+  color: var(--reading-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 0.5px;
+  text-underline-offset: 2px;
+}
 .margin-card.is-collapsed .margin-card-body {
   display: -webkit-box;
   -webkit-line-clamp: 3;
@@ -655,15 +689,15 @@ html[data-clui-mode="reading"] #root {
 }
 .margin-card-reply:disabled { opacity: 0.55; cursor: not-allowed; }
 
-/* ─── Chatty (☕) — warm, sans-serif, friend-voice ─── */
+/* ─── Chatty (☕) — plum, sans-serif, friend-voice ─── */
 .margin-card.register-chatty {
-  background: color-mix(in srgb, var(--reading-paper) 70%, #D97757 6%);
+  background: color-mix(in srgb, var(--reading-paper) 82%, #8B4FB8 9%);
 }
-.margin-card.register-chatty .margin-card-head { color: #B36B3C; }
+.margin-card.register-chatty .margin-card-head { color: #6E3BA0; }
 html[data-clui-mode="reading"].dark .margin-card.register-chatty {
-  background: color-mix(in srgb, var(--reading-paper-rail) 80%, #D9B07A 10%);
+  background: color-mix(in srgb, var(--reading-paper-rail) 78%, #B97EE3 14%);
 }
-html[data-clui-mode="reading"].dark .margin-card.register-chatty .margin-card-head { color: #D9B07A; }
+html[data-clui-mode="reading"].dark .margin-card.register-chatty .margin-card-head { color: #C89FE6; }
 .margin-card.register-chatty .margin-card-body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   font-size: 13px;
@@ -783,14 +817,15 @@ html[data-clui-mode="reading"].dark .reading-mark.mark-lee {
   color: var(--reading-ink);
 }
 
-/* Claude chatty — warm amber underlay, subtle, friendly */
+/* Claude chatty — plum underlay, obviously not yellow, obviously not
+   blue or red. Picks up the "cosy wine-and-book chat" register. */
 .reading-mark.mark-chatty {
-  background: color-mix(in srgb, transparent 72%, #E89A4C 28%);
-  box-shadow: inset 0 -0.14em 0 color-mix(in srgb, transparent 40%, #C76E25 60%);
+  background: color-mix(in srgb, transparent 74%, #8B4FB8 26%);
+  box-shadow: inset 0 -0.14em 0 color-mix(in srgb, transparent 28%, #5D2E87 72%);
 }
 html[data-clui-mode="reading"].dark .reading-mark.mark-chatty {
-  background: color-mix(in srgb, transparent 78%, #E89A4C 22%);
-  box-shadow: inset 0 -0.14em 0 color-mix(in srgb, transparent 45%, #E89A4C 55%);
+  background: color-mix(in srgb, transparent 78%, #B97EE3 22%);
+  box-shadow: inset 0 -0.14em 0 color-mix(in srgb, transparent 38%, #B97EE3 62%);
 }
 
 /* Claude scholarly — ink blue underline, precise, academic */
@@ -831,10 +866,10 @@ html[data-clui-mode="reading"].dark .reading-mark.mark-corrective {
   border-radius: 2px;
   opacity: 0.65;
 }
-.reading-chunk.has-pin-chatty::before { background: #C76E25; }
+.reading-chunk.has-pin-chatty::before { background: #8B4FB8; }
 .reading-chunk.has-pin-scholarly::before { background: #1F4E9B; }
 .reading-chunk.has-pin-corrective::before { background: #8F2222; }
-html[data-clui-mode="reading"].dark .reading-chunk.has-pin-chatty::before { background: #E89A4C; }
+html[data-clui-mode="reading"].dark .reading-chunk.has-pin-chatty::before { background: #B97EE3; }
 html[data-clui-mode="reading"].dark .reading-chunk.has-pin-scholarly::before { background: #6B9BD9; }
 html[data-clui-mode="reading"].dark .reading-chunk.has-pin-corrective::before { background: #E86A6A; }
 

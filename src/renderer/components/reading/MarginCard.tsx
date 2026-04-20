@@ -1,7 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch } from '@phosphor-icons/react'
 import type { Annotation, MarginRegister } from '../../stores/readingStore'
 import { useReadingStore } from '../../stores/readingStore'
+
+/** Render margin body as markdown so Claude's *italic*, **bold**, inline
+ * `code`, and list markers come through as real formatting instead of
+ * raw asterisks. Wiki-link chips ([[slug]]) are still extracted into
+ * the dedicated chip row from the annotation's wiki_links array when
+ * the pre-annotator provided one. */
+function MarginMarkdown({ children }: { children: string }) {
+  if (!children) return null
+  return (
+    <div className="margin-md">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
+    </div>
+  )
+}
 
 /**
  * Visual treatment per register. Chatty is warm/informal, scholarly is
@@ -88,7 +104,9 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
         <Icon size={14} weight="duotone" className="margin-card-icon" />
         <span className="margin-card-label">{label}</span>
       </div>
-      <p className="margin-card-body">{annotation.claude_note ?? annotation.note ?? ''}</p>
+      <div className="margin-card-body">
+        <MarginMarkdown>{annotation.claude_note ?? annotation.note ?? ''}</MarginMarkdown>
+      </div>
       {annotation.book_refs && annotation.book_refs.length > 0 && (
         <div className="margin-card-bookrefs">
           {annotation.book_refs.map((ref) => (
@@ -127,9 +145,16 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
 }
 
 function ThreadView({ thread, streamingText }: { thread: Annotation['thread']; streamingText: string | null }) {
-  const turns = thread ?? []
-  // When a reply is streaming, the last claude turn is the placeholder
-  // that'll be overwritten; show streamed text in its place.
+  const rawTurns = thread ?? []
+  // Drop orphan empty Claude turns from failed past replies. Keep the
+  // streaming placeholder only when we're actively replying right now.
+  const turns = rawTurns.filter((t, i) => {
+    if (t.role === 'claude' && !t.text) {
+      const isLastTurn = i === rawTurns.length - 1
+      return isLastTurn && streamingText != null
+    }
+    return true
+  })
   const displayTurns = streamingText != null
     ? turns.map((t, i) => (i === turns.length - 1 && t.role === 'claude' ? { ...t, text: streamingText } : t))
     : turns
@@ -140,9 +165,11 @@ function ThreadView({ thread, streamingText }: { thread: Annotation['thread']; s
         <div key={i} className={`margin-thread-turn role-${t.role}`}>
           <div className="margin-thread-role">{t.role === 'lee' ? 'Lee' : 'Claude'}</div>
           <div className="margin-thread-text">
-            {t.text || (streamingText != null && i === displayTurns.length - 1 && t.role === 'claude'
-              ? <span className="margin-thread-typing"><CircleNotch size={11} className="margin-thread-spinner" /> thinking…</span>
-              : '')}
+            {t.text
+              ? <MarginMarkdown>{t.text}</MarginMarkdown>
+              : (streamingText != null && i === displayTurns.length - 1 && t.role === 'claude'
+                  ? <span className="margin-thread-typing"><CircleNotch size={11} className="margin-thread-spinner" /> thinking…</span>
+                  : null)}
           </div>
         </div>
       ))}

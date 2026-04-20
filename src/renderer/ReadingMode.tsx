@@ -116,7 +116,6 @@ export default function ReadingMode() {
             </>
           )}
         </div>
-        <DialogueDebugChip />
         <button
           type="button"
           className="reading-header-chip reading-palette-chip"
