@@ -105,11 +105,11 @@ function buildPrompt(book, chapterMd, paragraphs) {
     .join('\n\n')
   return `You are pre-annotating a chapter of "${book.title}" by ${book.author} for a reading companion UI. Lee (an economist, INTJ, British English) will read the chapter with your marginalia visible in the margin and as coloured pen strokes on the page itself.
 
-Produce 8 margin annotations for this chapter. Each is a short (30-90 word) note reacting to a specific clause you quote VERBATIM from one paragraph's rendered text. Mix the three registers across the 8:
+Produce 16 margin annotations for this chapter. Each is a short (30-90 word) note reacting to a specific clause you quote VERBATIM from one paragraph's rendered text. Mix the three registers across the 16:
 
-- CHATTY (amber, ~3): warm, informal, gut-reactive. "Here we go..." energy. Like texting a friend.
-- SCHOLARLY (ink blue, ~3): precise, academic, cross-reference-aware. Cite wiki entities or concepts where relevant, e.g. [[saifedean-ammous]], [[cantillon-effect]], [[fiat-speed-gap]].
-- CORRECTIVE (scarlet, ~2): pushback. Flag where the author overreaches, slides from descriptive to normative, ignores counter-evidence, cherry-picks history, etc. Substantive, not pedantic.
+- CHATTY (plum, ~6): warm, informal, gut-reactive. "Here we go..." energy. Like texting a friend.
+- SCHOLARLY (ink blue, ~6): precise, academic, cross-reference-aware. Cite wiki entities or concepts where relevant, e.g. [[saifedean-ammous]], [[cantillon-effect]], [[fiat-speed-gap]].
+- CORRECTIVE (scarlet, ~4): pushback. Flag where the author overreaches, slides from descriptive to normative, ignores counter-evidence, cherry-picks history, etc. Substantive, not pedantic.
 
 Critical rules:
 1. "excerpt" MUST be a verbatim substring of that paragraph's rendered text (exactly as shown below — no ellipses, no added punctuation). Between 8 and 30 words.
@@ -118,7 +118,7 @@ Critical rules:
 4. Use British English spelling.
 5. Spread the annotations across the chapter — not all on the first few paragraphs.
 
-Output format: a single JSON array of 8 objects. No prose, no markdown fencing, no commentary. Just [{...}, {...}, ...].
+Output format: a single JSON array of 16 objects. No prose, no markdown fencing, no commentary. Just [{...}, {...}, ...].
 
 Schema for each object:
 {

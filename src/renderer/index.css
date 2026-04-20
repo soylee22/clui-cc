@@ -689,13 +689,19 @@ html[data-clui-mode="reading"] #root {
 }
 .margin-card-reply:disabled { opacity: 0.55; cursor: not-allowed; }
 
-/* ─── Chatty (☕) — plum, sans-serif, friend-voice ─── */
+/* ─── Chatty (☕) — plum. Card background matches inline ink.   ─── */
 .margin-card.register-chatty {
-  background: color-mix(in srgb, var(--reading-paper) 82%, #8B4FB8 9%);
+  background: color-mix(in srgb, var(--reading-paper) 80%, #8B4FB8 14%);
+  border-color: color-mix(in srgb, var(--reading-rule) 45%, #8B4FB8 55%);
+  border-left-width: 3px;
+  border-left-color: #8B4FB8;
+  padding-left: 11px;
 }
 .margin-card.register-chatty .margin-card-head { color: #6E3BA0; }
 html[data-clui-mode="reading"].dark .margin-card.register-chatty {
-  background: color-mix(in srgb, var(--reading-paper-rail) 78%, #B97EE3 14%);
+  background: color-mix(in srgb, var(--reading-paper-rail) 68%, #B97EE3 18%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #B97EE3 60%);
+  border-left-color: #B97EE3;
 }
 html[data-clui-mode="reading"].dark .margin-card.register-chatty .margin-card-head { color: #C89FE6; }
 .margin-card.register-chatty .margin-card-body {
@@ -705,27 +711,45 @@ html[data-clui-mode="reading"].dark .margin-card.register-chatty .margin-card-he
   color: color-mix(in srgb, var(--reading-ink) 88%, transparent);
 }
 
-/* ─── Scholarly (📖) — default paper + serif ─── */
+/* ─── Scholarly (📖) — ink blue. Card matches inline underline. ─── */
 .margin-card.register-scholarly {
-  background: var(--reading-paper);
+  background: color-mix(in srgb, var(--reading-paper) 80%, #3A6BB6 12%);
+  border-color: color-mix(in srgb, var(--reading-rule) 45%, #3A6BB6 55%);
+  border-left-width: 3px;
+  border-left-color: #1F4E9B;
+  padding-left: 11px;
 }
-.margin-card.register-scholarly .margin-card-head { color: var(--reading-ink-faint); }
+.margin-card.register-scholarly .margin-card-head { color: #1F4E9B; }
+html[data-clui-mode="reading"].dark .margin-card.register-scholarly {
+  background: color-mix(in srgb, var(--reading-paper-rail) 70%, #6B9BD9 16%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #6B9BD9 60%);
+  border-left-color: #6B9BD9;
+}
+html[data-clui-mode="reading"].dark .margin-card.register-scholarly .margin-card-head { color: #8DB4E0; }
 .margin-card.register-scholarly .margin-card-body {
   font-family: var(--reading-serif);
   font-size: 13px;
   color: var(--reading-ink);
 }
 
-/* ─── Corrective (⚡) — accent-bordered pushback ─── */
+/* ─── Corrective (⚡) — scarlet, full tint, pushback energy.    ─── */
 .margin-card.register-corrective {
+  background: color-mix(in srgb, var(--reading-paper) 78%, #D64545 14%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #D64545 60%);
   border-left-width: 3px;
-  border-left-color: var(--reading-accent);
+  border-left-color: #8F2222;
   padding-left: 11px;
 }
 .margin-card.register-corrective .margin-card-head {
-  color: var(--reading-accent);
+  color: #8F2222;
   font-weight: 700;
 }
+html[data-clui-mode="reading"].dark .margin-card.register-corrective {
+  background: color-mix(in srgb, var(--reading-paper-rail) 68%, #E86A6A 18%);
+  border-color: color-mix(in srgb, var(--reading-rule) 38%, #E86A6A 62%);
+  border-left-color: #E86A6A;
+}
+html[data-clui-mode="reading"].dark .margin-card.register-corrective .margin-card-head { color: #F09A9A; }
 .margin-card.register-corrective .margin-card-body {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   font-size: 13px;
