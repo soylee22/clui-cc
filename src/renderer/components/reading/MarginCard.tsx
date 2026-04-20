@@ -1,5 +1,5 @@
-import React from 'react'
-import { Coffee, BookOpen, Lightning, Highlighter, Trash } from '@phosphor-icons/react'
+import React, { useEffect, useRef, useState } from 'react'
+import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch } from '@phosphor-icons/react'
 import type { Annotation, MarginRegister } from '../../stores/readingStore'
 import { useReadingStore } from '../../stores/readingStore'
 
@@ -18,6 +18,10 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
   const activeAnnotationId = useReadingStore((s) => s.activeAnnotationId)
   const deleteAnnotation = useReadingStore((s) => s.deleteAnnotation)
   const updateAnnotation = useReadingStore((s) => s.updateAnnotation)
+  const replyToAnnotation = useReadingStore((s) => s.replyToAnnotation)
+  const navigateToRef = useReadingStore((s) => s.navigateToRef)
+  const pendingId = useReadingStore((s) => s.dialogue.pendingAnnotationId)
+  const streaming = useReadingStore((s) => s.streamingReplies[annotation.id])
   const expanded = activeAnnotationId === annotation.id
 
   if (annotation.type === 'highlight') {
@@ -57,7 +61,6 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
     )
   }
 
-  const navigateToRef = useReadingStore((s) => s.navigateToRef)
   const register = annotation.register ?? 'scholarly'
   const { label, Icon } = REGISTER_META[register] ?? REGISTER_META.scholarly
 
@@ -67,6 +70,12 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
     const chapter = parseInt(m[1], 10)
     return m[2] ? `Ch ${chapter} · ¶${parseInt(m[2], 10)}` : `Ch ${chapter}`
   }
+
+  const isReplying = pendingId === annotation.id
+  const anyReplyInFlight = pendingId !== null
+  const thread = annotation.thread ?? []
+  const hasThread = thread.length > 0
+  const streamingText = streaming ?? ''
 
   return (
     <div
@@ -100,16 +109,107 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
           ))}
         </div>
       )}
-      {expanded && (
-        <div className="margin-card-thread" onClick={(e) => e.stopPropagation()}>
-          <textarea
-            className="margin-card-reply"
-            placeholder="Reply to Claude… (wired in Step 5)"
-            rows={2}
-            disabled
-          />
-        </div>
+
+      {(expanded || hasThread) && (
+        <ThreadView thread={thread} streamingText={isReplying ? streamingText : null} />
       )}
+
+      {expanded && (
+        <ReplyComposer
+          annotationId={annotation.id}
+          disabled={anyReplyInFlight}
+          isSelfReplying={isReplying}
+          onSubmit={(t) => replyToAnnotation(annotation.id, t)}
+        />
+      )}
+    </div>
+  )
+}
+
+function ThreadView({ thread, streamingText }: { thread: Annotation['thread']; streamingText: string | null }) {
+  const turns = thread ?? []
+  // When a reply is streaming, the last claude turn is the placeholder
+  // that'll be overwritten; show streamed text in its place.
+  const displayTurns = streamingText != null
+    ? turns.map((t, i) => (i === turns.length - 1 && t.role === 'claude' ? { ...t, text: streamingText } : t))
+    : turns
+  if (displayTurns.length === 0) return null
+  return (
+    <div className="margin-thread" onClick={(e) => e.stopPropagation()}>
+      {displayTurns.map((t, i) => (
+        <div key={i} className={`margin-thread-turn role-${t.role}`}>
+          <div className="margin-thread-role">{t.role === 'lee' ? 'Lee' : 'Claude'}</div>
+          <div className="margin-thread-text">
+            {t.text || (streamingText != null && i === displayTurns.length - 1 && t.role === 'claude'
+              ? <span className="margin-thread-typing"><CircleNotch size={11} className="margin-thread-spinner" /> thinking…</span>
+              : '')}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ReplyComposer({
+  annotationId,
+  disabled,
+  isSelfReplying,
+  onSubmit,
+}: {
+  annotationId: string
+  disabled: boolean
+  isSelfReplying: boolean
+  onSubmit: (text: string) => void | Promise<void>
+}) {
+  const [value, setValue] = useState('')
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+
+  // Focus the composer when Lee opens this card.
+  useEffect(() => {
+    if (!disabled) ref.current?.focus()
+  }, [annotationId, disabled])
+
+  const submit = () => {
+    const t = value.trim()
+    if (!t) return
+    void onSubmit(t)
+    setValue('')
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault()
+      submit()
+    }
+  }
+
+  const placeholder = isSelfReplying
+    ? 'waiting on Claude…'
+    : disabled
+      ? 'reply in progress on another card…'
+      : 'reply to Claude · ⌘↵'
+
+  return (
+    <div className="margin-card-thread margin-card-composer" onClick={(e) => e.stopPropagation()}>
+      <textarea
+        ref={ref}
+        className="margin-card-reply"
+        placeholder={placeholder}
+        rows={2}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <button
+        type="button"
+        className="margin-card-submit"
+        onClick={(e) => { e.stopPropagation(); submit() }}
+        disabled={disabled || !value.trim()}
+        aria-label="Send reply"
+      >
+        {isSelfReplying ? <CircleNotch size={14} className="margin-thread-spinner" /> : <PaperPlaneTilt size={14} weight="fill" />}
+      </button>
     </div>
   )
 }

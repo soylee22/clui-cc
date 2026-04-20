@@ -76,6 +76,17 @@ export interface AnnotationsFile {
   annotations: Annotation[]
 }
 
+interface DialogueState {
+  /** Tab id for the reading-mode Claude subprocess. Null until
+   * `initDialogueTab` is called on reading window open. */
+  tabId: string | null
+  /** Annotation id of the in-flight reply, or null if none running.
+   * Routes streaming text_chunk events to the right thread turn. */
+  pendingAnnotationId: string | null
+  /** Rolling request id for the active submit — used for cancellation. */
+  pendingRequestId: string | null
+}
+
 interface ReadingState {
   // ─── Library ───
   books: BookSummary[]
@@ -101,6 +112,14 @@ interface ReadingState {
   annotations: Annotation[]
   activeAnnotationId: string | null
 
+  // ─── Live Claude dialogue (Step 5) ───
+  dialogue: DialogueState
+  /** In-flight streaming reply text, keyed by annotation id. Kept
+   * in-memory only (not flushed to annotations.json) until the run
+   * completes; on task_complete the buffered text is committed to
+   * `annotation.thread` and the key is deleted. */
+  streamingReplies: Record<string, string>
+
   // ─── Actions ───
   loadLibrary: () => Promise<void>
   openBook: (slug: string) => Promise<void>
@@ -123,6 +142,96 @@ interface ReadingState {
    * from state and scrolls there.
    */
   navigateToRef: (ref: string) => Promise<void>
+
+  // ─── Dialogue actions ───
+  initDialogueTab: () => Promise<void>
+  replyToAnnotation: (annotationId: string, text: string) => Promise<void>
+  finalizePendingReply: (errored?: boolean) => Promise<void>
+  cancelPendingReply: () => Promise<void>
+}
+
+// ─── Reading-mode Claude project path ───
+// The dialogue tab is anchored at ~/SecondBrain so Claude can reach the
+// wiki for [[entity]] cross-references. Falls back to clui.start().projectPath.
+async function resolveReadingProjectPath(): Promise<string> {
+  try {
+    const { projectPath } = await window.clui.start()
+    return projectPath
+  } catch {
+    return ''
+  }
+}
+
+/** The system prompt injected into the reading dialogue tab. Sets Claude
+ * up as the margin annotator — he's already left the pre-annotation Lee
+ * is replying to, and now they're in live conversation about it. */
+function buildReadingSystemPrompt(meta: BookMeta | null, chapterTitle: string, chapterNumber: number | null): string {
+  const bookTitle = meta?.title ?? 'this book'
+  const author = meta?.author ?? 'the author'
+  const wikiRef = meta?.wiki_reference ?? ''
+  return [
+    `You are Lee's margin companion for "${bookTitle}" by ${author}.`,
+    `Currently reading: Chapter ${chapterNumber ?? '?'} — ${chapterTitle}.`,
+    wikiRef ? `Book wiki entry: ${wikiRef}. You can reach other SecondBrain wiki pages for cross-references.` : '',
+    '',
+    `Lee is reading with your pre-annotations visible on the page as coloured pen strokes. He is now replying to one specific annotation of yours. Respond in the same REGISTER you wrote the annotation in:`,
+    `- CHATTY (amber): informal, gut-reactive, like texting a friend.`,
+    `- SCHOLARLY (ink blue): precise, academic, cross-reference-aware.`,
+    `- CORRECTIVE (scarlet): substantive pushback — when Lee's reply weakens your corrective or reinforces it.`,
+    '',
+    `Rules:`,
+    `1. Keep replies 30-120 words. This is a margin, not an essay.`,
+    `2. British English. No markdown headings, no lists of >3 items. Inline emphasis OK.`,
+    `3. Refer to the specific clause Lee highlighted — don't drift onto generic book themes.`,
+    `4. If you want to cite a wiki page use [[entity-slug]] format.`,
+    `5. If you want to point Lee to another part of the book use (ch-NN) or (ch-NN-NNN).`,
+    `6. Don't introduce yourself or sign off. You are already in conversation.`,
+    `7. Never use the Task/Agent tool — answer directly.`,
+  ].filter(Boolean).join('\n')
+}
+
+function buildReplyUserPrompt(ann: Annotation, paragraphText: string, leeReply: string, priorThread: AnnotationThreadTurn[]): string {
+  const priorExchange = priorThread
+    .map((t) => `**${t.role === 'lee' ? 'Lee' : 'You'}:** ${t.text}`)
+    .join('\n\n')
+  const paragraphBit = paragraphText ? `\nFull paragraph (for context):\n> ${paragraphText.replace(/\n+/g, ' ')}\n` : ''
+  const register = ann.register ?? 'scholarly'
+  return [
+    `Annotation register: ${register.toUpperCase()}`,
+    `Paragraph id: ${ann.paragraph_id}`,
+    ``,
+    `The clause you annotated:`,
+    `> ${ann.text_span?.excerpt ?? '(no excerpt)'}`,
+    ``,
+    `Your original margin note:`,
+    `> ${ann.claude_note ?? ann.note ?? ''}`,
+    paragraphBit,
+    priorExchange ? `\nPrior reply thread:\n${priorExchange}\n` : '',
+    `Lee's new reply:`,
+    `> ${leeReply}`,
+    ``,
+    `Respond in-character for the ${register} register. 30-120 words.`,
+  ].filter(Boolean).join('\n')
+}
+
+function paragraphTextFromMarkdown(md: string, pid: string): string {
+  const parts = md.split(/<!--\s*pid:([^\s]+)\s*-->/)
+  for (let i = 1; i < parts.length; i += 2) {
+    if (parts[i] === pid) {
+      const body = (parts[i + 1] ?? '').trim()
+      return body
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/_([^_]+)_/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/^#+\s*/gm, '')
+        .trim()
+    }
+  }
+  return ''
 }
 
 // ─── Bookmark persistence (localStorage) ───
@@ -174,6 +283,8 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   voice: 'scholarly',
   annotations: [],
   activeAnnotationId: null,
+  dialogue: { tabId: null, pendingAnnotationId: null, pendingRequestId: null },
+  streamingReplies: {},
 
   loadLibrary: async () => {
     const books = await window.clui.readingListBooks()
@@ -291,5 +402,101 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     // Cross-chapter: pass the target pid explicitly so openChapter does not
     // fall back to the localStorage bookmark for this hop.
     await get().openChapter(targetChapter, targetPid ?? undefined)
+  },
+
+  // ─── Dialogue (Step 5 — live Claude reply in the margin) ───────
+
+  initDialogueTab: async () => {
+    if (get().dialogue.tabId) return
+    try {
+      const { tabId } = await window.clui.createTab()
+      window.clui.initSession(tabId)
+      set((s) => ({ dialogue: { ...s.dialogue, tabId } }))
+    } catch (e) {
+      console.error('reading: initDialogueTab failed', e)
+    }
+  },
+
+  replyToAnnotation: async (id, text) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const state = get()
+    if (state.dialogue.pendingAnnotationId) {
+      // Another reply is already in flight. Queue is not supported in this
+      // slice — surface a visible cue by returning early.
+      return
+    }
+    if (!state.dialogue.tabId) await get().initDialogueTab()
+    const tabId = get().dialogue.tabId
+    if (!tabId) return
+
+    const ann = state.annotations.find((a) => a.id === id)
+    if (!ann) return
+
+    // Compose context
+    const chapterTitle = state.manifest?.chapters.find((c) => c.number === state.chapterNumber)?.title ?? ''
+    const paragraphText = state.chapterMarkdown ? paragraphTextFromMarkdown(state.chapterMarkdown, ann.paragraph_id) : ''
+    const priorThread = ann.thread ?? []
+
+    const leeTurn: AnnotationThreadTurn = { role: 'lee', ts: new Date().toISOString(), text: trimmed }
+    const claudePlaceholder: AnnotationThreadTurn = { role: 'claude', ts: new Date().toISOString(), text: '' }
+    await get().updateAnnotation(id, { thread: [...priorThread, leeTurn, claudePlaceholder] })
+
+    const requestId = `reply-${id}-${Date.now()}`
+    set((s) => ({
+      dialogue: { ...s.dialogue, pendingAnnotationId: id, pendingRequestId: requestId },
+      streamingReplies: { ...s.streamingReplies, [id]: '' },
+    }))
+
+    const systemPrompt = buildReadingSystemPrompt(state.meta, chapterTitle, state.chapterNumber)
+    const userPrompt = buildReplyUserPrompt(ann, paragraphText, trimmed, priorThread)
+    const projectPath = await resolveReadingProjectPath()
+
+    try {
+      await window.clui.prompt(tabId, requestId, {
+        prompt: userPrompt,
+        systemPrompt,
+        projectPath,
+        effort: 'medium',
+      })
+    } catch (e) {
+      console.error('reading: reply submit failed', e)
+      await get().finalizePendingReply(true)
+    }
+  },
+
+  finalizePendingReply: async (errored) => {
+    const state = get()
+    const pendingId = state.dialogue.pendingAnnotationId
+    if (!pendingId) return
+    const streamed = state.streamingReplies[pendingId] ?? ''
+    const ann = state.annotations.find((a) => a.id === pendingId)
+    if (ann && ann.thread && ann.thread.length > 0) {
+      const newThread = [...ann.thread]
+      const lastIdx = newThread.length - 1
+      newThread[lastIdx] = {
+        role: 'claude',
+        ts: new Date().toISOString(),
+        text: errored && !streamed ? '[reply failed — check the pill window for details]' : streamed,
+      }
+      await get().updateAnnotation(pendingId, {
+        thread: newThread,
+        source: 'claude-reply',
+      } as Partial<Annotation>)
+    }
+    set((s) => {
+      const { [pendingId]: _, ...rest } = s.streamingReplies
+      return {
+        dialogue: { ...s.dialogue, pendingAnnotationId: null, pendingRequestId: null },
+        streamingReplies: rest,
+      }
+    })
+  },
+
+  cancelPendingReply: async () => {
+    const requestId = get().dialogue.pendingRequestId
+    if (!requestId) return
+    try { await window.clui.cancel(requestId) } catch {}
+    await get().finalizePendingReply(true)
   },
 }))

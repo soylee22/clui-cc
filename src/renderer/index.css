@@ -240,6 +240,7 @@ input::placeholder {
 /* Own palette, independent of chat surfaces. Paper tone in both themes.  */
 
 html[data-clui-mode="reading"] {
+  /* Paper (default) — cream reading-room tone. */
   --reading-paper: #F6F1E7;
   --reading-paper-rail: #F1EBDC;
   --reading-ink: #1F1B16;
@@ -250,7 +251,30 @@ html[data-clui-mode="reading"] {
   --reading-glow: rgba(139, 94, 60, 0.18);
   --reading-serif: "Source Serif Pro", "Iowan Old Style", "Charter", "Iowan Old Style", Georgia, "Times New Roman", serif;
 }
-html[data-clui-mode="reading"].dark {
+/* Parchment — warmer sepia/ochre, softer on the eyes in warm light. */
+html[data-clui-mode="reading"][data-reading-theme="parchment"] {
+  --reading-paper: #EFE3C8;
+  --reading-paper-rail: #E7D9B9;
+  --reading-ink: #2A1F12;
+  --reading-ink-soft: #5A4829;
+  --reading-ink-faint: #8D7854;
+  --reading-rule: #C9B896;
+  --reading-accent: #9A6A2E;
+  --reading-glow: rgba(154, 106, 46, 0.2);
+}
+/* Midnight — forced dark, independent of system. */
+html[data-clui-mode="reading"][data-reading-theme="midnight"] {
+  --reading-paper: #18161E;
+  --reading-paper-rail: #1F1C26;
+  --reading-ink: #E4E0D1;
+  --reading-ink-soft: #B7B0A0;
+  --reading-ink-faint: #7E7869;
+  --reading-rule: #2F2B38;
+  --reading-accent: #CBA65F;
+  --reading-glow: rgba(203, 166, 95, 0.2);
+}
+/* System dark (auto) when no explicit theme is set. */
+html[data-clui-mode="reading"].dark:not([data-reading-theme]) {
   --reading-paper: #1F1B16;
   --reading-paper-rail: #26221C;
   --reading-ink: #E8DFCC;
@@ -330,6 +354,14 @@ html[data-clui-mode="reading"] #root {
   color: var(--reading-accent);
   background: var(--reading-glow);
   border: 1px solid var(--reading-rule);
+}
+.reading-palette-chip {
+  cursor: pointer;
+  font-family: var(--reading-serif);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.reading-palette-chip:hover {
+  border-color: var(--reading-accent);
 }
 
 .reading-grid {
@@ -806,3 +838,69 @@ html[data-clui-mode="reading"].dark .reading-chunk.has-pin-corrective::before { 
 .margin-card.is-pulsing {
   animation: margin-pulse 0.7s ease-out 1;
 }
+
+/* ─── Thread view (live reply exchange) ────────────────────────── */
+.margin-thread {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--reading-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.margin-thread-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.margin-thread-role {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--reading-ink-faint);
+  font-weight: 600;
+}
+.margin-thread-turn.role-lee .margin-thread-role { color: #8A6A12; }
+html[data-clui-mode="reading"].dark .margin-thread-turn.role-lee .margin-thread-role { color: #D9B864; }
+.margin-thread-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--reading-ink);
+}
+.margin-thread-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--reading-ink-faint);
+  font-style: italic;
+}
+@keyframes margin-thread-spin { to { transform: rotate(360deg); } }
+.margin-thread-spinner { animation: margin-thread-spin 1s linear infinite; }
+
+.margin-card-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.margin-card-composer .margin-card-reply {
+  flex: 1 1 auto;
+}
+.margin-card-submit {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--reading-rule);
+  background: var(--reading-paper);
+  color: var(--reading-accent);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+.margin-card-submit:hover:not(:disabled) {
+  background: var(--reading-glow);
+  border-color: var(--reading-accent);
+}
+.margin-card-submit:disabled { opacity: 0.4; cursor: not-allowed; }
