@@ -72,7 +72,8 @@ export class ControlPlane extends EventEmitter {
   /** Per-run tokens: requestId → runToken (for cleanup on exit/error) */
   private runTokens = new Map<string, string>()
   /** Global permission mode: 'ask' shows cards, 'auto' auto-approves */
-  private permissionMode: 'ask' | 'auto' = 'ask'
+  private permissionMode: 'ask' | 'auto' | 'plan' = 'auto'
+  private effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' = 'medium'
   /** Resolves when the permission server is ready (or failed). Dispatch awaits this. */
   private hookServerReady: Promise<void>
 
@@ -107,8 +108,11 @@ export class ControlPlane extends EventEmitter {
 
       log(`Permission request [${questionId}]: tool=${toolRequest.tool_name} tab=${tabId.substring(0, 8)}… mode=${this.permissionMode}`)
 
-      // Auto mode: immediately allow without showing UI
-      if (this.permissionMode === 'auto') {
+      // Auto mode: immediately allow without showing UI — except for interactive
+      // tools where auto-allow would defeat the point (plan preview, user Qs).
+      const needsUserInput = toolRequest.tool_name === 'AskUserQuestion'
+        || toolRequest.tool_name === 'ExitPlanMode'
+      if (this.permissionMode === 'auto' && !needsUserInput) {
         this.permissionServer.respondToPermission(questionId, 'allow', 'Auto mode')
         return
       }
@@ -482,9 +486,14 @@ export class ControlPlane extends EventEmitter {
    * Set global permission mode.
    * 'ask' = show permission cards, 'auto' = auto-approve all tool calls.
    */
-  setPermissionMode(mode: 'ask' | 'auto'): void {
+  setPermissionMode(mode: 'ask' | 'auto' | 'plan'): void {
     log(`Permission mode set to: ${mode}`)
     this.permissionMode = mode
+  }
+
+  setEffort(effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'): void {
+    log(`Effort set to: ${effort}`)
+    this.effort = effort
   }
 
   closeTab(tabId: string): void {
@@ -595,6 +604,14 @@ export class ControlPlane extends EventEmitter {
     // Use stored session ID for resume if available and not overridden
     if (tab.claudeSessionId && !options.sessionId) {
       options = { ...options, sessionId: tab.claudeSessionId }
+    }
+
+    // Map Clui CC permission mode onto claude's --permission-mode.
+    // 'plan' propagates through; ask/auto use bypassPermissions (hook layer handles approval UX).
+    options = {
+      ...options,
+      claudePermissionMode: this.permissionMode === 'plan' ? 'plan' : 'bypassPermissions',
+      effort: options.effort ?? this.effort,
     }
 
     // Per-run token lifecycle: register run, generate per-run settings file

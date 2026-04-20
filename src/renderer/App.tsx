@@ -39,13 +39,20 @@ export default function App() {
   }, [setSystemTheme])
 
   useEffect(() => {
+    useSessionStore.getState().loadAvailableSkills()
     useSessionStore.getState().initStaticInfo().then(() => {
-      const homeDir = useSessionStore.getState().staticInfo?.homePath || '~'
+      const info = useSessionStore.getState().staticInfo
+      const homeDir = info?.homePath || '~'
+      const projectDir = info?.projectPath || homeDir
+      const hasProjectDefault = projectDir !== homeDir
       const tab = useSessionStore.getState().tabs[0]
       if (tab) {
-        // Set working directory to home by default (user hasn't chosen yet)
         useSessionStore.setState((s) => ({
-          tabs: s.tabs.map((t, i) => (i === 0 ? { ...t, workingDirectory: homeDir, hasChosenDirectory: false } : t)),
+          tabs: s.tabs.map((t, i) =>
+            i === 0
+              ? { ...t, workingDirectory: projectDir, hasChosenDirectory: hasProjectDefault }
+              : t,
+          ),
         }))
         window.clui.createTab().then(({ tabId }) => {
           useSessionStore.setState((s) => ({

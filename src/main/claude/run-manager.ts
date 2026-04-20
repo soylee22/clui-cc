@@ -29,6 +29,8 @@ const CLUI_SYSTEM_HINT = [
   '- Do not ask whether CLUI can render images; assume it can.',
   '- Use tables, bold, headers, and bullet lists freely — they all render beautifully.',
   '- Use code blocks with language tags for syntax highlighting.',
+  '- Render mathematics as LaTeX, NOT as inline code. Use $...$ for inline math (e.g. $Y = K^{\\alpha} L^{1-\\alpha}$) and $$...$$ on its own line for display math. CLUI renders KaTeX natively, so equations look beautiful. Never wrap equations, Greek letters, or variables like sf(k*) in backticks — use LaTeX for anything with math notation.',
+  '- Inline SVG renders. For diagrams (supply/demand curves, model graphs, flowcharts), emit raw <svg viewBox="..." xmlns="http://www.w3.org/2000/svg">...</svg> directly in the response. Keep them compact (roughly 400-500 wide) and use dark-mode-friendly colours.',
   '',
   'You are still a software engineering assistant. Keep using your tools (Read, Edit, Bash, etc.)',
   'normally. But when presenting information, links, resources, or explanations to the user,',
@@ -47,6 +49,10 @@ const SAFE_TOOLS = [
   'Agent', 'Task', 'TaskOutput',
   'Notebook',
   'WebSearch', 'WebFetch',
+  // Interactive-approval tools: passed through --allowedTools so the CLI doesn't
+  // deny them, but CLUI's hook matcher intercepts them to surface plan previews
+  // and multiple-choice prompts in the PermissionCard.
+  'AskUserQuestion', 'ExitPlanMode',
 ]
 
 // All tools to pre-approve when NO hook server is available (fallback path).
@@ -144,9 +150,12 @@ export class RunManager extends EventEmitter {
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
-      '--permission-mode', 'default',
+      '--permission-mode', options.claudePermissionMode || 'bypassPermissions',
     ]
 
+    if (options.effort) {
+      args.push('--effort', options.effort)
+    }
     if (options.sessionId) {
       args.push('--resume', options.sessionId)
     }

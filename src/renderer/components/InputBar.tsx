@@ -49,11 +49,28 @@ export function InputBar() {
   const canSend = !!tab && !isConnecting && hasContent
   const attachments = tab?.attachments || []
   const showSlashMenu = slashFilter !== null && !isConnecting
-  const skillCommands: SlashCommand[] = (tab?.sessionSkills || []).map((skill) => ({
-    command: `/${skill}`,
-    description: `Run skill: ${skill}`,
-    icon: <span className="text-[11px]">✦</span>,
-  }))
+  // Slash menu = session-reported skills ∪ on-disk skills/commands from ~/.claude.
+  // The CLI's sessionSkills list is often incomplete, so the disk scan is the
+  // primary source of truth.
+  const availableSkills = useSessionStore((s) => s.availableSkills)
+  const skillCommands: SlashCommand[] = (() => {
+    const map = new Map<string, SlashCommand>()
+    for (const s of tab?.sessionSkills || []) {
+      map.set(s, {
+        command: `/${s}`,
+        description: `Run skill: ${s}`,
+        icon: <span className="text-[11px]">✦</span>,
+      })
+    }
+    for (const s of availableSkills) {
+      map.set(s.name, {
+        command: `/${s.name}`,
+        description: s.description || (s.kind === 'command' ? `Command: ${s.name}` : `Run skill: ${s.name}`),
+        icon: <span className="text-[11px]">{s.kind === 'command' ? '›' : '✦'}</span>,
+      })
+    }
+    return Array.from(map.values()).sort((a, b) => a.command.localeCompare(b.command))
+  })()
 
   useEffect(() => {
     textareaRef.current?.focus()
@@ -148,7 +165,7 @@ export function InputBar() {
 
   // ─── Slash command detection ───
   const updateSlashFilter = useCallback((value: string) => {
-    const match = value.match(/^(\/[a-zA-Z-]*)$/)
+    const match = value.match(/^(\/[a-zA-Z0-9_.:-]*)$/)
     if (match) {
       setSlashFilter(match[1])
       setSlashIndex(0)
@@ -230,8 +247,10 @@ export function InputBar() {
   }, [tab, clearTab, addSystemMessage, staticInfo, preferredModel])
 
   const handleSlashSelect = useCallback((cmd: SlashCommand) => {
-    const isSkillCommand = !!tab?.sessionSkills?.includes(cmd.command.replace(/^\//, ''))
-    if (isSkillCommand) {
+    const raw = cmd.command.replace(/^\//, '')
+    const isBuiltIn = ['clear', 'cost', 'model', 'mcp', 'skills', 'help'].includes(raw)
+    if (!isBuiltIn) {
+      // Skill or command: prefill, let the user append args, send manually.
       setInput(`${cmd.command} `)
       setSlashFilter(null)
       requestAnimationFrame(() => textareaRef.current?.focus())
@@ -240,7 +259,7 @@ export function InputBar() {
     setInput('')
     setSlashFilter(null)
     executeCommand(cmd)
-  }, [executeCommand, tab?.sessionSkills])
+  }, [executeCommand])
 
   // ─── Send ───
   const handleSend = useCallback(() => {
@@ -293,6 +312,13 @@ export function InputBar() {
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() }
     if (e.key === 'Escape' && !showSlashMenu) { window.clui.hideWindow() }
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault()
+      const order = ['ask', 'auto', 'plan'] as const
+      const cur = useSessionStore.getState().permissionMode
+      const next = order[(order.indexOf(cur) + 1) % order.length]
+      useSessionStore.getState().setPermissionMode(next)
+    }
   }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {

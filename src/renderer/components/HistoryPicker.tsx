@@ -4,6 +4,7 @@ import { motion } from 'framer-motion'
 import { Clock, ChatCircle } from '@phosphor-icons/react'
 import { useSessionStore } from '../stores/sessionStore'
 import { usePopoverLayer } from './PopoverLayer'
+import { computePopoverPos } from './popover-pos'
 import { useColors } from '../theme'
 import type { SessionMeta } from '../../shared/types'
 
@@ -49,18 +50,17 @@ export function HistoryPicker() {
   const updatePos = useCallback(() => {
     if (!triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
+    const right = window.innerWidth - rect.right
     if (isExpanded) {
       const top = rect.bottom + 6
       setPos({
         top,
-        right: window.innerWidth - rect.right,
+        right,
         maxHeight: window.innerHeight - top - 12,
       })
     } else {
-      setPos({
-        bottom: window.innerHeight - rect.top + 6,
-        right: window.innerWidth - rect.right,
-      })
+      const p = computePopoverPos({ rect, estimatedHeight: 360 })
+      setPos({ ...p, right })
     }
   }, [isExpanded])
 

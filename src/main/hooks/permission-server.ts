@@ -35,7 +35,7 @@ const DEBUG = process.env.CLUI_DEBUG === '1'
 // This is the small set of tool classes that map to real, user-meaningful
 // approval moments. Routine internal agent mechanics (Read, Glob, Grep, etc.)
 // are auto-approved via --allowedTools to avoid noisy UX.
-const PERMISSION_REQUIRED_TOOLS = ['Bash', 'Edit', 'Write', 'MultiEdit']
+const PERMISSION_REQUIRED_TOOLS = ['Bash', 'Edit', 'Write', 'MultiEdit', 'AskUserQuestion', 'ExitPlanMode']
 
 // Bash commands that are clearly read-only and safe to auto-approve.
 // Matches the leading command (before any pipes, semicolons, or &&).
@@ -358,6 +358,14 @@ export class PermissionServer extends EventEmitter {
     clearTimeout(pending.timeout)
     this.pendingRequests.delete(questionId)
 
+    // AskUserQuestion answers arrive as `answer:<i>:<label>` and are treated as
+    // deny-with-reason so Claude reads the label as the user's answer.
+    if (decision.startsWith('answer:')) {
+      const label = decision.split(':').slice(2).join(':') || decision
+      pending.resolve({ decision: 'deny', reason: `User selected: ${label}` })
+      return true
+    }
+
     // Fail-closed: reject unknown decision IDs immediately
     if (!VALID_DECISIONS.has(decision)) {
       log(`Unknown decision "${decision}" for [${questionId}] — denying (fail-closed)`)
@@ -383,12 +391,17 @@ export class PermissionServer extends EventEmitter {
     }
 
     const hookDecision: 'allow' | 'deny' = VALID_ALLOW_DECISIONS.has(decision) ? 'allow' : 'deny'
+    let effectiveReason = reason
+    if (hookDecision === 'deny' && !effectiveReason) {
+      if (toolName === 'ExitPlanMode') effectiveReason = 'User wants to keep refining the plan before execution.'
+      else effectiveReason = 'Denied by user'
+    }
     if (DEBUG) {
       log(`respondToPermission [${questionId}]: ${decision} (tool=${toolName})`)
     } else {
       log(`Permission: ${toolName} → ${hookDecision}`)
     }
-    pending.resolve({ decision: hookDecision, reason })
+    pending.resolve({ decision: hookDecision, reason: effectiveReason })
     return true
   }
 
@@ -399,6 +412,33 @@ export class PermissionServer extends EventEmitter {
    * WebFetch gets domain-scoped options; all others get session-scoped.
    */
   getOptionsForTool(toolName: string, toolInput?: Record<string, unknown>): PermissionOption[] {
+    // ExitPlanMode: binary — approve the plan (allow) or keep planning (deny).
+    if (toolName === 'ExitPlanMode') {
+      return [
+        { id: 'allow', label: 'Approve plan', kind: 'allow' },
+        { id: 'deny', label: 'Keep planning', kind: 'deny' },
+      ]
+    }
+
+    // AskUserQuestion: render each option from the first question as a button.
+    // The CLI doesn't accept structured answers via hook responses, so we deny
+    // the tool with a reason string containing the user's choice — Claude then
+    // reads the reason as the effective answer and continues.
+    if (toolName === 'AskUserQuestion') {
+      const questions = (toolInput?.questions as Array<{ options?: Array<{ label: string }> }>) || []
+      const firstOpts = questions[0]?.options || []
+      if (firstOpts.length > 0) {
+        return firstOpts.map((opt, i) => ({
+          id: `answer:${i}:${opt.label}`,
+          label: opt.label,
+          kind: 'deny' as const,
+        }))
+      }
+      return [
+        { id: 'deny', label: 'Skip question', kind: 'deny' },
+      ]
+    }
+
     // Bash commands are too diverse for session-scoped blanket allow —
     // each command should be individually reviewed.
     if (toolName === 'Bash') {

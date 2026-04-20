@@ -2,10 +2,15 @@ import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+import 'katex/dist/katex.min.css'
 import {
   FileText, PencilSimple, FileArrowUp, Terminal, MagnifyingGlass, Globe,
   Robot, Question, Wrench, FolderOpen, Copy, Check, CaretRight, CaretDown,
-  SpinnerGap, ArrowCounterClockwise, Square,
+  SpinnerGap, ArrowCounterClockwise, Square, SpeakerHigh, Stop,
 } from '@phosphor-icons/react'
 import { useSessionStore } from '../stores/sessionStore'
 import { PermissionCard } from './PermissionCard'
@@ -17,7 +22,41 @@ import type { Message } from '../../shared/types'
 
 const INITIAL_RENDER_CAP = 100
 const PAGE_SIZE = 100
-const REMARK_PLUGINS = [remarkGfm] // Hoisted — prevents re-parse on every render
+const REMARK_PLUGINS = [remarkGfm, remarkMath] // Hoisted — prevents re-parse on every render
+
+// Allow inline SVG + its common children so Claude's diagrams render.
+// Extends react-markdown's default sanitize schema.
+const SVG_TAGS = ['svg', 'path', 'line', 'polyline', 'polygon', 'rect', 'circle', 'ellipse', 'text', 'tspan', 'g', 'defs', 'marker', 'linearGradient', 'radialGradient', 'stop', 'use', 'title', 'desc']
+const SVG_ATTRS: Record<string, string[]> = {
+  '*': ['className', 'style'],
+  svg: ['viewBox', 'xmlns', 'width', 'height', 'preserveAspectRatio', 'fill', 'stroke'],
+  path: ['d', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray', 'strokeLinecap', 'strokeLinejoin', 'opacity', 'transform'],
+  line: ['x1', 'y1', 'x2', 'y2', 'stroke', 'strokeWidth', 'strokeDasharray', 'opacity', 'transform'],
+  polyline: ['points', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray'],
+  polygon: ['points', 'fill', 'stroke', 'strokeWidth', 'opacity', 'transform'],
+  rect: ['x', 'y', 'width', 'height', 'rx', 'ry', 'fill', 'stroke', 'strokeWidth', 'opacity', 'transform'],
+  circle: ['cx', 'cy', 'r', 'fill', 'stroke', 'strokeWidth', 'opacity', 'transform'],
+  ellipse: ['cx', 'cy', 'rx', 'ry', 'fill', 'stroke', 'strokeWidth', 'opacity', 'transform'],
+  text: ['x', 'y', 'fill', 'fontSize', 'fontWeight', 'fontFamily', 'textAnchor', 'dominantBaseline', 'transform'],
+  tspan: ['x', 'y', 'dx', 'dy', 'fill', 'fontSize', 'fontWeight', 'textAnchor'],
+  g: ['fill', 'stroke', 'strokeWidth', 'opacity', 'transform'],
+  marker: ['id', 'viewBox', 'refX', 'refY', 'markerWidth', 'markerHeight', 'orient'],
+  linearGradient: ['id', 'x1', 'y1', 'x2', 'y2', 'gradientUnits'],
+  radialGradient: ['id', 'cx', 'cy', 'r', 'gradientUnits'],
+  stop: ['offset', 'stopColor', 'stopOpacity'],
+  use: ['href', 'x', 'y', 'transform'],
+}
+
+const svgSchema = {
+  ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames || []), ...SVG_TAGS],
+  attributes: {
+    ...(defaultSchema.attributes || {}),
+    ...Object.fromEntries(Object.entries(SVG_ATTRS).map(([k, v]) => [k, [...(((defaultSchema.attributes || {}) as any)[k] || []), ...v]])),
+  },
+}
+
+const REHYPE_PLUGINS = [rehypeRaw, [rehypeSanitize, svgSchema] as any, rehypeKatex]
 
 // ─── Types ───
 
@@ -100,6 +139,32 @@ export function ConversationView() {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
   }, [scrollTrigger])
+
+  // Auto-speak: when a turn completes and autoSpeak is on, read the final assistant message.
+  const autoSpeak = useSessionStore((s) => s.autoSpeak)
+  const ttsVoice = useSessionStore((s) => s.ttsVoice)
+  const prevStatusRef = useRef(tab?.status)
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    const now = tab?.status
+    prevStatusRef.current = now
+    if (!autoSpeak) return
+    if (!tab) return
+    const wasActive = prev === 'running' || prev === 'connecting'
+    const isDone = now === 'completed' || now === 'idle'
+    if (!wasActive || !isDone) return
+    // Find the last assistant *text* message (skip tool calls).
+    let lastText: string | null = null
+    for (let i = tab.messages.length - 1; i >= 0; i--) {
+      const m = tab.messages[i]
+      if (m.role === 'user') break
+      if (m.role === 'assistant' && !m.toolName && m.content.trim()) {
+        lastText = m.content
+        break
+      }
+    }
+    if (lastText) window.clui.speakText(lastText, ttsVoice)
+  }, [tab?.status, autoSpeak, ttsVoice, tab])
 
   // Group only the visible slice of messages
   const allMessages = tab?.messages ?? []
@@ -354,6 +419,58 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+// ─── Speak Button (edge-tts) ───
+
+function SpeakButton({ text }: { text: string }) {
+  const [speaking, setSpeaking] = useState(false)
+  const colors = useColors()
+  const ttsVoice = useSessionStore((s) => s.ttsVoice)
+
+  useEffect(() => () => {
+    // If the component unmounts mid-playback, stop audio.
+    if (speaking) window.clui.stopSpeaking()
+  }, [speaking])
+
+  const handleClick = async () => {
+    if (speaking) {
+      await window.clui.stopSpeaking()
+      setSpeaking(false)
+      return
+    }
+    setSpeaking(true)
+    const res = await window.clui.speakText(text, ttsVoice)
+    // edge-tts synth is fast; we flip back when afplay finishes is handled via timeout fallback:
+    // a conservative 200ms per word reading estimate.
+    if (!res.ok) {
+      setSpeaking(false)
+      return
+    }
+    const words = text.trim().split(/\s+/).length
+    const estMs = Math.max(2000, words * 300)
+    setTimeout(() => setSpeaking(false), estMs)
+  }
+
+  return (
+    <motion.button
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.12 }}
+      onClick={handleClick}
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] cursor-pointer flex-shrink-0"
+      style={{
+        background: speaking ? colors.statusCompleteBg : 'transparent',
+        color: speaking ? colors.statusComplete : colors.textTertiary,
+        border: 'none',
+      }}
+      title={speaking ? 'Stop reading' : 'Read aloud'}
+    >
+      {speaking ? <Stop size={11} weight="fill" /> : <SpeakerHigh size={11} />}
+      <span>{speaking ? 'Stop' : 'Speak'}</span>
+    </motion.button>
+  )
+}
+
 // ─── Interrupt Button ───
 
 function InterruptButton({ tabId }: { tabId: string }) {
@@ -581,19 +698,21 @@ const AssistantMessage = React.memo(function AssistantMessage({
       </button>
     ),
     img: ({ src, alt }: any) => <ImageCard src={src} alt={alt} colors={colors} />,
+    pre: (props: any) => <CodeBlock {...props} colors={colors} />,
   }), [colors])
 
   const inner = (
     <div className="group/msg relative">
       <div className="text-[13px] leading-[1.6] prose-cloud min-w-0 max-w-[92%]">
-        <Markdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
+        <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={markdownComponents}>
           {message.content}
         </Markdown>
       </div>
       {/* Copy button — always in DOM, shown via CSS :hover (no React state needed).
           Absolute positioning so it never shifts the text layout. */}
       {message.content.trim() && (
-        <div className="absolute bottom-0 right-0 opacity-0 group-hover/msg:opacity-100 transition-opacity duration-100">
+        <div className="absolute bottom-0 right-0 opacity-0 group-hover/msg:opacity-100 transition-opacity duration-100 flex items-center gap-0.5">
+          <SpeakButton text={message.content} />
           <CopyButton text={message.content} />
         </div>
       )}
@@ -798,17 +917,13 @@ function ToolGroup({ tools, skipMotion }: { tools: Message[]; skipMotion?: boole
                       return null
                     })()}
 
-                    {/* Result badge */}
+                    {/* Result — expandable output */}
                     {!isRunning && (
-                      <span
-                        className="inline-block text-[10px] mt-0.5 px-1.5 py-[1px] rounded"
-                        style={{
-                          background: tool.toolStatus === 'error' ? colors.statusErrorBg : colors.surfaceHover,
-                          color: tool.toolStatus === 'error' ? colors.statusError : colors.textMuted,
-                        }}
-                      >
-                        Result
-                      </span>
+                      <ToolResultBlock
+                        result={tool.toolResult}
+                        isError={tool.toolResultIsError || tool.toolStatus === 'error'}
+                        colors={colors}
+                      />
                     )}
 
                     {isRunning && (
@@ -897,6 +1012,119 @@ function SystemMessage({ message, skipMotion }: { message: Message; skipMotion?:
     >
       {inner}
     </motion.div>
+  )
+}
+
+// ─── Code Block with Copy button ───
+
+function extractCodeText(children: React.ReactNode): string {
+  if (typeof children === 'string') return children
+  if (Array.isArray(children)) return children.map(extractCodeText).join('')
+  if (children && typeof children === 'object' && 'props' in children) {
+    const el = children as { props?: { children?: React.ReactNode } }
+    return extractCodeText(el.props?.children)
+  }
+  return ''
+}
+
+function CodeBlock({ children, colors, ...rest }: { children: React.ReactNode; colors: ReturnType<typeof useColors> } & React.HTMLAttributes<HTMLPreElement>) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation()
+    const text = extractCodeText(children)
+    if (!text) return
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => {})
+  }, [children])
+
+  return (
+    <div className="relative group/code my-2">
+      <button
+        onClick={handleCopy}
+        className="absolute right-2 top-2 z-10 text-[10px] px-2 py-1 rounded transition-opacity opacity-0 group-hover/code:opacity-100"
+        style={{
+          background: colors.popoverBg,
+          color: copied ? colors.statusComplete : colors.textSecondary,
+          border: `1px solid ${colors.popoverBorder}`,
+          cursor: 'pointer',
+        }}
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+      <pre {...rest}>{children}</pre>
+    </div>
+  )
+}
+
+// ─── Tool Result Block (expandable) ───
+
+function ToolResultBlock({
+  result,
+  isError,
+  colors,
+}: {
+  result: string | undefined
+  isError: boolean
+  colors: ReturnType<typeof useColors>
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const monoFont = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace'
+
+  if (!result || !result.trim()) {
+    return (
+      <span
+        className="inline-block text-[10px] mt-0.5 px-1.5 py-[1px] rounded"
+        style={{
+          background: isError ? colors.statusErrorBg : colors.surfaceHover,
+          color: isError ? colors.statusError : colors.textMuted,
+        }}
+      >
+        {isError ? 'Error' : 'Done'}
+      </span>
+    )
+  }
+
+  const lineCount = result.split('\n').length
+  const charCount = result.length
+  const preview = !expanded && result.length > 800 ? result.slice(0, 800) + '\n…' : result
+  const label = isError ? 'Error' : `Output · ${lineCount} line${lineCount !== 1 ? 's' : ''}`
+
+  return (
+    <div className="mt-1">
+      <button
+        onClick={(e) => { e.stopPropagation(); setExpanded((x) => !x) }}
+        className="inline-flex items-center gap-1 text-[10px] px-1.5 py-[1px] rounded"
+        style={{
+          background: isError ? colors.statusErrorBg : colors.surfaceHover,
+          color: isError ? colors.statusError : colors.textMuted,
+          cursor: 'pointer',
+        }}
+        title={expanded ? 'Collapse output' : `Expand output (${charCount} chars)`}
+      >
+        {expanded ? <CaretDown size={9} /> : <CaretRight size={9} />}
+        {label}
+      </button>
+      {expanded && (
+        <pre
+          className="mt-1 px-2 py-1.5 rounded overflow-y-auto whitespace-pre-wrap break-all"
+          style={{
+            background: colors.codeBg,
+            border: `1px solid ${colors.toolBorder}`,
+            color: isError ? colors.statusError : colors.textSecondary,
+            fontFamily: monoFont,
+            fontSize: 11,
+            lineHeight: 1.45,
+            maxHeight: 260,
+            margin: 0,
+          }}
+        >
+          {preview}
+        </pre>
+      )}
+    </div>
   )
 }
 

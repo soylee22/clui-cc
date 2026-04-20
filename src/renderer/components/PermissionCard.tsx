@@ -1,6 +1,8 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import { ShieldWarning, Terminal, PencilSimple, Globe, Wrench } from '@phosphor-icons/react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { ShieldWarning, Terminal, PencilSimple, Globe, Wrench, ClipboardText, Question } from '@phosphor-icons/react'
 import { useSessionStore } from '../stores/sessionStore'
 import { useColors } from '../theme'
 import type { PermissionRequest } from '../../shared/types'
@@ -17,6 +19,8 @@ const TOOL_ICONS: Record<string, React.ReactNode> = {
   Write: <PencilSimple size={14} />,
   WebSearch: <Globe size={14} />,
   WebFetch: <Globe size={14} />,
+  ExitPlanMode: <ClipboardText size={14} />,
+  AskUserQuestion: <Question size={14} />,
 }
 
 function getToolIcon(name: string) {
@@ -60,7 +64,13 @@ export function PermissionCard({ tabId, permission, queueLength = 1 }: Props) {
     respondPermission(tabId, permission.questionId, optionId)
   }
 
-  const inputPreview = formatInput(permission.toolInput)
+  const isExitPlan = permission.toolTitle === 'ExitPlanMode'
+  const isAskQuestion = permission.toolTitle === 'AskUserQuestion'
+  const planText = isExitPlan ? (permission.toolInput?.plan as string | undefined) : undefined
+  const questions = isAskQuestion
+    ? ((permission.toolInput?.questions as Array<{ header?: string; question: string; multiSelect?: boolean }>) || [])
+    : []
+  const inputPreview = (isExitPlan || isAskQuestion) ? null : formatInput(permission.toolInput)
 
   return (
     <motion.div
@@ -105,6 +115,42 @@ export function PermissionCard({ tabId, permission, queueLength = 1 }: Props) {
             <p className="text-[11px] leading-[1.4] mb-1.5" style={{ color: colors.textSecondary }}>
               {permission.toolDescription}
             </p>
+          )}
+
+          {isExitPlan && planText && (
+            <div
+              className="text-[12px] leading-[1.55] px-3 py-2.5 rounded-md mb-2 prose-cloud"
+              style={{
+                background: colors.codeBg,
+                color: colors.textSecondary,
+                maxHeight: 320,
+                overflowY: 'auto',
+              }}
+            >
+              <Markdown remarkPlugins={[remarkGfm]}>{planText}</Markdown>
+            </div>
+          )}
+
+          {isAskQuestion && questions.length > 0 && (
+            <div className="mb-2">
+              {questions.map((q, i) => (
+                <div key={i} className="mb-1.5">
+                  {q.header && (
+                    <div className="text-[10px] uppercase tracking-wide mb-0.5" style={{ color: colors.textTertiary }}>
+                      {q.header}
+                    </div>
+                  )}
+                  <div className="text-[12px] leading-[1.5]" style={{ color: colors.textPrimary }}>
+                    {q.question}
+                  </div>
+                  {q.multiSelect && (
+                    <div className="text-[10px] mt-0.5" style={{ color: colors.textTertiary }}>
+                      (multi-select — pick the closest single option)
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
 
           {inputPreview && (

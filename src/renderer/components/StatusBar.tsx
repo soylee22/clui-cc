@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Terminal, CaretDown, Check, FolderOpen, Plus, X, ShieldCheck } from '@phosphor-icons/react'
+import { Terminal, CaretDown, Check, FolderOpen, Plus, X, ShieldCheck, ArrowSquareOut, Lightning, SpeakerHigh } from '@phosphor-icons/react'
 import { useSessionStore, AVAILABLE_MODELS, getModelDisplayLabel } from '../stores/sessionStore'
 import { usePopoverLayer } from './PopoverLayer'
+import { computePopoverPos } from './popover-pos'
 import { useColors } from '../theme'
 
 /* ─── Model Picker (inline — tightly coupled to StatusBar) ─── */
@@ -21,17 +22,15 @@ function ModelPicker() {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ bottom: 0, left: 0 })
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number }>({ bottom: 0, left: 0 })
 
   const isBusy = tab?.status === 'running' || tab?.status === 'connecting'
 
   const updatePos = useCallback(() => {
     if (!triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
-    setPos({
-      bottom: window.innerHeight - rect.top + 6,
-      left: rect.left,
-    })
+    const p = computePopoverPos({ rect, estimatedHeight: 300 })
+    setPos({ ...p, left: rect.left })
   }, [])
 
   useEffect(() => {
@@ -90,7 +89,8 @@ function ModelPicker() {
           className="rounded-xl"
           style={{
             position: 'fixed',
-            bottom: pos.bottom,
+            ...(pos.top != null ? { top: pos.top } : {}),
+            ...(pos.bottom != null ? { bottom: pos.bottom } : {}),
             left: pos.left,
             width: 192,
             pointerEvents: 'auto',
@@ -98,6 +98,7 @@ function ModelPicker() {
             backdropFilter: 'blur(20px)',
             WebkitBackdropFilter: 'blur(20px)',
             boxShadow: colors.popoverShadow,
+            ...(pos.maxHeight != null ? { maxHeight: pos.maxHeight, overflowY: 'auto' as const } : {}),
             border: `1px solid ${colors.popoverBorder}`,
           }}
         >
@@ -138,15 +139,13 @@ function PermissionModePicker() {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ bottom: 0, left: 0 })
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number }>({ bottom: 0, left: 0 })
 
   const updatePos = useCallback(() => {
     if (!triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
-    setPos({
-      bottom: window.innerHeight - rect.top + 6,
-      left: rect.left,
-    })
+    const p = computePopoverPos({ rect, estimatedHeight: 160 })
+    setPos({ ...p, left: rect.left })
   }, [])
 
   useEffect(() => {
@@ -167,6 +166,8 @@ function PermissionModePicker() {
   }
 
   const isAuto = permissionMode === 'auto'
+  const isPlan = permissionMode === 'plan'
+  const label = isPlan ? 'Plan' : isAuto ? 'Auto' : 'Ask'
 
   return (
     <>
@@ -180,8 +181,8 @@ function PermissionModePicker() {
         }}
         title="Permission mode (global)"
       >
-        <ShieldCheck size={11} weight={isAuto ? 'fill' : 'regular'} />
-        {isAuto ? 'Auto' : 'Ask'}
+        <ShieldCheck size={11} weight={isAuto || isPlan ? 'fill' : 'regular'} />
+        {label}
         <CaretDown size={10} style={{ opacity: 0.6 }} />
       </button>
 
@@ -196,7 +197,8 @@ function PermissionModePicker() {
           className="rounded-xl"
           style={{
             position: 'fixed',
-            bottom: pos.bottom,
+            ...(pos.top != null ? { top: pos.top } : {}),
+            ...(pos.bottom != null ? { bottom: pos.bottom } : {}),
             left: pos.left,
             width: 180,
             pointerEvents: 'auto',
@@ -205,45 +207,295 @@ function PermissionModePicker() {
             WebkitBackdropFilter: 'blur(20px)',
             boxShadow: colors.popoverShadow,
             border: `1px solid ${colors.popoverBorder}`,
+            ...(pos.maxHeight != null ? { maxHeight: pos.maxHeight, overflowY: 'auto' as const } : {}),
           }}
         >
           <div className="py-1">
-            <button
-              onClick={() => { setPermissionMode('ask'); setOpen(false) }}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] transition-colors"
-              style={{
-                color: !isAuto ? colors.textPrimary : colors.textSecondary,
-                fontWeight: !isAuto ? 600 : 400,
-              }}
-            >
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck size={12} />
-                Ask
-              </span>
-              {!isAuto && <Check size={12} style={{ color: colors.accent }} />}
-            </button>
-
-            <div className="mx-2 my-0.5" style={{ height: 1, background: colors.popoverBorder }} />
-
-            <button
-              onClick={() => { setPermissionMode('auto'); setOpen(false) }}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] transition-colors"
-              style={{
-                color: isAuto ? colors.textPrimary : colors.textSecondary,
-                fontWeight: isAuto ? 600 : 400,
-              }}
-            >
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck size={12} weight="fill" />
-                Auto
-              </span>
-              {isAuto && <Check size={12} style={{ color: colors.accent }} />}
-            </button>
+            {(['ask', 'auto', 'plan'] as const).map((m, idx) => {
+              const selected = permissionMode === m
+              const labelText = m === 'ask' ? 'Ask' : m === 'auto' ? 'Auto' : 'Plan'
+              const weight = m === 'ask' ? 'regular' : 'fill'
+              return (
+                <div key={m}>
+                  {idx > 0 && <div className="mx-2 my-0.5" style={{ height: 1, background: colors.popoverBorder }} />}
+                  <button
+                    onClick={() => { setPermissionMode(m); setOpen(false) }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] transition-colors"
+                    style={{
+                      color: selected ? colors.textPrimary : colors.textSecondary,
+                      fontWeight: selected ? 600 : 400,
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ShieldCheck size={12} weight={weight} />
+                      {labelText}
+                    </span>
+                    {selected && <Check size={12} style={{ color: colors.accent }} />}
+                  </button>
+                </div>
+              )
+            })}
           </div>
         </motion.div>,
         popoverLayer,
       )}
     </>
+  )
+}
+
+/* ─── Effort Picker (global — affects all tabs) ─── */
+
+const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const EFFORT_LABEL: Record<(typeof EFFORT_ORDER)[number], string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'X-High',
+  max: 'Max',
+}
+
+function EffortPicker() {
+  const effort = useSessionStore((s) => s.effort)
+  const setEffort = useSessionStore((s) => s.setEffort)
+  const popoverLayer = usePopoverLayer()
+  const colors = useColors()
+
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number }>({ bottom: 0, left: 0 })
+
+  const updatePos = useCallback(() => {
+    if (!triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const p = computePopoverPos({ rect, estimatedHeight: 220 })
+    setPos({ ...p, left: rect.left })
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (triggerRef.current?.contains(target)) return
+      if (popoverRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  const handleToggle = () => {
+    if (!open) updatePos()
+    setOpen((o) => !o)
+  }
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        onClick={handleToggle}
+        className="flex items-center gap-0.5 text-[10px] rounded-full px-1.5 py-0.5 transition-colors"
+        style={{ color: colors.textTertiary, cursor: 'pointer' }}
+        title="Reasoning effort (global)"
+      >
+        <Lightning size={11} weight={effort === 'low' ? 'regular' : 'fill'} />
+        {EFFORT_LABEL[effort]}
+        <CaretDown size={10} style={{ opacity: 0.6 }} />
+      </button>
+
+      {popoverLayer && open && createPortal(
+        <motion.div
+          ref={popoverRef}
+          data-clui-ui
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 4 }}
+          transition={{ duration: 0.12 }}
+          className="rounded-xl"
+          style={{
+            position: 'fixed',
+            ...(pos.top != null ? { top: pos.top } : {}),
+            ...(pos.bottom != null ? { bottom: pos.bottom } : {}),
+            left: pos.left,
+            width: 160,
+            pointerEvents: 'auto',
+            background: colors.popoverBg,
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            boxShadow: colors.popoverShadow,
+            border: `1px solid ${colors.popoverBorder}`,
+            ...(pos.maxHeight != null ? { maxHeight: pos.maxHeight, overflowY: 'auto' as const } : {}),
+          }}
+        >
+          <div className="py-1">
+            {EFFORT_ORDER.map((e, idx) => {
+              const selected = effort === e
+              return (
+                <div key={e}>
+                  {idx > 0 && <div className="mx-2 my-0.5" style={{ height: 1, background: colors.popoverBorder }} />}
+                  <button
+                    onClick={() => { setEffort(e); setOpen(false) }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] transition-colors"
+                    style={{
+                      color: selected ? colors.textPrimary : colors.textSecondary,
+                      fontWeight: selected ? 600 : 400,
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Lightning size={12} weight={e === 'low' ? 'regular' : 'fill'} />
+                      {EFFORT_LABEL[e]}
+                    </span>
+                    {selected && <Check size={12} style={{ color: colors.accent }} />}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </motion.div>,
+        popoverLayer,
+      )}
+    </>
+  )
+}
+
+/* ─── Voice Picker (global — edge-tts voice for Read Aloud) ─── */
+
+const TTS_VOICES = [
+  { id: 'en-GB-RyanNeural', label: 'Ryan (GB)' },
+  { id: 'en-GB-SoniaNeural', label: 'Sonia (GB)' },
+  { id: 'en-GB-LibbyNeural', label: 'Libby (GB)' },
+  { id: 'en-GB-ThomasNeural', label: 'Thomas (GB)' },
+  { id: 'en-US-GuyNeural', label: 'Guy (US)' },
+  { id: 'en-US-JennyNeural', label: 'Jenny (US)' },
+  { id: 'en-AU-NatashaNeural', label: 'Natasha (AU)' },
+  { id: 'en-IE-ConnorNeural', label: 'Connor (IE)' },
+] as const
+
+function VoicePicker() {
+  const ttsVoice = useSessionStore((s) => s.ttsVoice)
+  const setTtsVoice = useSessionStore((s) => s.setTtsVoice)
+  const popoverLayer = usePopoverLayer()
+  const colors = useColors()
+
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number }>({ bottom: 0, left: 0 })
+
+  const updatePos = useCallback(() => {
+    if (!triggerRef.current) return
+    const rect = triggerRef.current.getBoundingClientRect()
+    const p = computePopoverPos({ rect, estimatedHeight: 280 })
+    setPos({ ...p, left: rect.left })
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (triggerRef.current?.contains(target)) return
+      if (popoverRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  const handleToggle = () => {
+    if (!open) updatePos()
+    setOpen((o) => !o)
+  }
+
+  const activeLabel = TTS_VOICES.find((v) => v.id === ttsVoice)?.label || 'Ryan (GB)'
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        onClick={handleToggle}
+        className="flex items-center gap-0.5 text-[10px] rounded-full px-1.5 py-0.5 transition-colors"
+        style={{ color: colors.textTertiary, cursor: 'pointer' }}
+        title="Read-aloud voice"
+      >
+        <SpeakerHigh size={11} />
+        {activeLabel}
+        <CaretDown size={10} style={{ opacity: 0.6 }} />
+      </button>
+
+      {popoverLayer && open && createPortal(
+        <motion.div
+          ref={popoverRef}
+          data-clui-ui
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 4 }}
+          transition={{ duration: 0.12 }}
+          className="rounded-xl"
+          style={{
+            position: 'fixed',
+            ...(pos.top != null ? { top: pos.top } : {}),
+            ...(pos.bottom != null ? { bottom: pos.bottom } : {}),
+            left: pos.left,
+            width: 180,
+            pointerEvents: 'auto',
+            background: colors.popoverBg,
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            boxShadow: colors.popoverShadow,
+            border: `1px solid ${colors.popoverBorder}`,
+            ...(pos.maxHeight != null ? { maxHeight: pos.maxHeight, overflowY: 'auto' as const } : {}),
+          }}
+        >
+          <div className="py-1">
+            {TTS_VOICES.map((v, idx) => {
+              const selected = ttsVoice === v.id
+              return (
+                <div key={v.id}>
+                  {idx > 0 && <div className="mx-2 my-0.5" style={{ height: 1, background: colors.popoverBorder }} />}
+                  <button
+                    onClick={() => { setTtsVoice(v.id); setOpen(false) }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] transition-colors"
+                    style={{
+                      color: selected ? colors.textPrimary : colors.textSecondary,
+                      fontWeight: selected ? 600 : 400,
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <SpeakerHigh size={12} />
+                      {v.label}
+                    </span>
+                    {selected && <Check size={12} style={{ color: colors.accent }} />}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </motion.div>,
+        popoverLayer,
+      )}
+    </>
+  )
+}
+
+/* ─── Auto-speak toggle (inline badge next to VoicePicker) ─── */
+
+function AutoSpeakToggle() {
+  const autoSpeak = useSessionStore((s) => s.autoSpeak)
+  const setAutoSpeak = useSessionStore((s) => s.setAutoSpeak)
+  const colors = useColors()
+  return (
+    <button
+      onClick={() => setAutoSpeak(!autoSpeak)}
+      className="flex items-center gap-0.5 text-[10px] rounded-full px-1.5 py-0.5 transition-colors"
+      style={{
+        color: autoSpeak ? colors.accent : colors.textTertiary,
+        fontWeight: autoSpeak ? 600 : 400,
+        cursor: 'pointer',
+      }}
+      title={autoSpeak ? 'Auto-read replies on completion (on)' : 'Auto-read replies on completion (off)'}
+    >
+      Auto {autoSpeak ? 'on' : 'off'}
+    </button>
   )
 }
 
@@ -275,7 +527,7 @@ export function StatusBar() {
   const [dirOpen, setDirOpen] = useState(false)
   const dirRef = useRef<HTMLButtonElement>(null)
   const dirPopRef = useRef<HTMLDivElement>(null)
-  const [dirPos, setDirPos] = useState({ bottom: 0, left: 0 })
+  const [dirPos, setDirPos] = useState<{ top?: number; bottom?: number; maxHeight?: number; left: number }>({ bottom: 0, left: 0 })
 
   // Close popover on outside click
   useEffect(() => {
@@ -304,10 +556,8 @@ export function StatusBar() {
     if (isRunning) return
     if (!dirOpen && dirRef.current) {
       const rect = dirRef.current.getBoundingClientRect()
-      setDirPos({
-        bottom: window.innerHeight - rect.top + 6,
-        left: rect.left,
-      })
+      const p = computePopoverPos({ rect, estimatedHeight: 220 })
+      setDirPos({ ...p, left: rect.left })
     }
     setDirOpen((o) => !o)
   }
@@ -361,7 +611,8 @@ export function StatusBar() {
             className="rounded-xl"
             style={{
               position: 'fixed',
-              bottom: dirPos.bottom,
+              ...(dirPos.top != null ? { top: dirPos.top } : {}),
+              ...(dirPos.bottom != null ? { bottom: dirPos.bottom } : {}),
               left: dirPos.left,
               width: 220,
               pointerEvents: 'auto',
@@ -370,6 +621,7 @@ export function StatusBar() {
               WebkitBackdropFilter: 'blur(20px)',
               boxShadow: colors.popoverShadow,
               border: `1px solid ${colors.popoverBorder}`,
+              ...(dirPos.maxHeight != null ? { maxHeight: dirPos.maxHeight, overflowY: 'auto' as const } : {}),
             }}
           >
             <div className="py-1.5 px-1">
@@ -433,10 +685,31 @@ export function StatusBar() {
         <span style={{ color: colors.textMuted, fontSize: 10 }}>|</span>
 
         <PermissionModePicker />
+
+        <span style={{ color: colors.textMuted, fontSize: 10 }}>|</span>
+
+        <EffortPicker />
+
+        <span style={{ color: colors.textMuted, fontSize: 10 }}>|</span>
+
+        <VoicePicker />
+
+        <AutoSpeakToggle />
       </div>
 
-      {/* Right — Open in CLI */}
+      {/* Right — Open in App + Open in CLI */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
+        {document.documentElement.dataset.cluiMode !== 'app' && (
+          <button
+            onClick={() => window.clui.openAppWindow()}
+            className="flex items-center gap-1 text-[11px] rounded-full px-2 py-0.5 transition-colors"
+            style={{ color: colors.textTertiary }}
+            title="Open full app window (⌥⇧Space)"
+          >
+            App
+            <ArrowSquareOut size={11} />
+          </button>
+        )}
         <button
           onClick={handleOpenInTerminal}
           className="flex items-center gap-1 text-[11px] rounded-full px-2 py-0.5 transition-colors"

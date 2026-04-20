@@ -42,7 +42,11 @@ export function getFilteredCommandsWithExtras(filter: string, extraCommands: Sla
       merged.push(cmd)
     }
   }
-  return merged.filter((c) => c.command.startsWith(q))
+  if (q === '' || q === '/') return merged
+  // Case-insensitive prefix match, then fall back to substring for fuzzier hits.
+  const prefix = merged.filter((c) => c.command.toLowerCase().startsWith(q))
+  if (prefix.length > 0) return prefix
+  return merged.filter((c) => c.command.toLowerCase().includes(q.replace(/^\//, '')))
 }
 
 export function SlashCommandMenu({ filter, selectedIndex, onSelect, anchorRect, extraCommands = [] }: Props) {

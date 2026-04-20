@@ -20,6 +20,9 @@ export interface CluiAPI {
   takeScreenshot(): Promise<Attachment | null>
   pasteImage(dataUrl: string): Promise<Attachment | null>
   transcribeAudio(audioBase64: string): Promise<{ error: string | null; transcript: string | null }>
+  speakText(text: string, voice?: string): Promise<{ ok: boolean; error?: string }>
+  stopSpeaking(): Promise<void>
+  listSkills(): Promise<Array<{ name: string; description: string; kind: 'skill' | 'command' }>>
   getDiagnostics(): Promise<any>
   respondPermission(tabId: string, questionId: string, optionId: string): Promise<boolean>
   initSession(tabId: string): void
@@ -31,8 +34,17 @@ export interface CluiAPI {
   installPlugin(repo: string, pluginName: string, marketplace: string, sourcePath?: string, isSkillMd?: boolean): Promise<{ ok: boolean; error?: string }>
   uninstallPlugin(pluginName: string): Promise<{ ok: boolean; error?: string }>
   setPermissionMode(mode: string): void
+  setEffort(effort: string): void
   getTheme(): Promise<{ isDark: boolean }>
   onThemeChange(callback: (isDark: boolean) => void): () => void
+
+  // ─── Reading mode (Marginalia) ───
+  readingListBooks(): Promise<Array<{ slug: string; title: string; author: string }>>
+  readingLoadBook(slug: string): Promise<{ slug: string; book: Record<string, unknown>; manifest: Record<string, unknown> }>
+  readingLoadChapter(slug: string, file: string): Promise<string>
+  readingAppendSession(slug: string, entry: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
+  readingLoadAnnotations(slug: string): Promise<{ version: number; book: string; annotations: Array<Record<string, unknown>> }>
+  readingSaveAnnotations(slug: string, data: { version: number; book: string; annotations: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string }>
 
   // ─── Window management ───
   resizeHeight(height: number): void
@@ -46,6 +58,8 @@ export interface CluiAPI {
   startWindowDrag(deltaX: number, deltaY: number): void
   /** Reset overlay to its default bottom-center position */
   resetWindowPosition(): void
+  /** Open (or focus) the full app window */
+  openAppWindow(): void
 
   // ─── Event listeners (main → renderer) ───
   onEvent(callback: (tabId: string, event: NormalizedEvent) => void): () => void
@@ -73,6 +87,9 @@ const api: CluiAPI = {
   takeScreenshot: () => ipcRenderer.invoke(IPC.TAKE_SCREENSHOT),
   pasteImage: (dataUrl) => ipcRenderer.invoke(IPC.PASTE_IMAGE, dataUrl),
   transcribeAudio: (audioBase64) => ipcRenderer.invoke(IPC.TRANSCRIBE_AUDIO, audioBase64),
+  speakText: (text, voice) => ipcRenderer.invoke(IPC.SPEAK_TEXT, { text, voice }),
+  stopSpeaking: () => ipcRenderer.invoke(IPC.STOP_SPEAKING),
+  listSkills: () => ipcRenderer.invoke(IPC.LIST_SKILLS),
   getDiagnostics: () => ipcRenderer.invoke(IPC.GET_DIAGNOSTICS),
   respondPermission: (tabId, questionId, optionId) =>
     ipcRenderer.invoke(IPC.RESPOND_PERMISSION, { tabId, questionId, optionId }),
@@ -87,12 +104,21 @@ const api: CluiAPI = {
   uninstallPlugin: (pluginName) =>
     ipcRenderer.invoke(IPC.MARKETPLACE_UNINSTALL, { pluginName }),
   setPermissionMode: (mode) => ipcRenderer.send(IPC.SET_PERMISSION_MODE, mode),
+  setEffort: (effort) => ipcRenderer.send(IPC.SET_EFFORT, effort),
   getTheme: () => ipcRenderer.invoke(IPC.GET_THEME),
   onThemeChange: (callback) => {
     const handler = (_e: Electron.IpcRendererEvent, isDark: boolean) => callback(isDark)
     ipcRenderer.on(IPC.THEME_CHANGED, handler)
     return () => ipcRenderer.removeListener(IPC.THEME_CHANGED, handler)
   },
+
+  // ─── Reading mode ───
+  readingListBooks: () => ipcRenderer.invoke(IPC.READING_LIST_BOOKS),
+  readingLoadBook: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_BOOK, slug),
+  readingLoadChapter: (slug, file) => ipcRenderer.invoke(IPC.READING_LOAD_CHAPTER, { slug, file }),
+  readingAppendSession: (slug, entry) => ipcRenderer.invoke(IPC.READING_APPEND_SESSION, { slug, entry }),
+  readingLoadAnnotations: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_ANNOTATIONS, slug),
+  readingSaveAnnotations: (slug, data) => ipcRenderer.invoke(IPC.READING_SAVE_ANNOTATIONS, { slug, data }),
 
   // ─── Window management ───
   resizeHeight: (height) => ipcRenderer.send(IPC.RESIZE_HEIGHT, height),
@@ -105,6 +131,7 @@ const api: CluiAPI = {
   startWindowDrag: (deltaX, deltaY) =>
     ipcRenderer.send(IPC.START_WINDOW_DRAG, deltaX, deltaY),
   resetWindowPosition: () => ipcRenderer.send(IPC.RESET_WINDOW_POSITION),
+  openAppWindow: () => ipcRenderer.send(IPC.OPEN_APP_WINDOW),
   setWindowWidth: (width) => ipcRenderer.send(IPC.SET_WINDOW_WIDTH, width),
 
   // ─── Event listeners ───

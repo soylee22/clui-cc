@@ -8,6 +8,7 @@ import { ensureSkills, type SkillStatus } from './skills/installer'
 import { fetchCatalog, listInstalled, installPlugin, uninstallPlugin } from './marketplace/catalog'
 import { log as _log, LOG_FILE, flushLogs } from './logger'
 import { getCliEnv } from './cli-env'
+import { listBooks as readingListBooks, loadBook as readingLoadBook, loadChapter as readingLoadChapter, appendSession as readingAppendSession, loadAnnotations as readingLoadAnnotations, saveAnnotations as readingSaveAnnotations, type AnnotationsFile } from './reading'
 import { IPC } from '../shared/types'
 import type { RunOptions, NormalizedEvent, EnrichedError } from '../shared/types'
 
@@ -54,10 +55,14 @@ function log(msg: string): void {
 }
 
 let mainWindow: BrowserWindow | null = null
+let appWindow: BrowserWindow | null = null
+let readingWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let screenshotCounter = 0
 let toggleSequence = 0
 let lastWindowBounds: Electron.Rectangle | null = null
+let lastAppWindowBounds: Electron.Rectangle | null = null
+let lastReadingWindowBounds: Electron.Rectangle | null = null
 
 // Feature flag: enable PTY interactive permissions transport
 const INTERACTIVE_PTY = process.env.CLUI_INTERACTIVE_PERMISSIONS_PTY === '1'
@@ -73,8 +78,10 @@ const PILL_BOTTOM_MARGIN = 24
 // ─── Broadcast to renderer ───
 
 function broadcast(channel: string, ...args: unknown[]): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, ...args)
+  for (const w of [mainWindow, appWindow]) {
+    if (w && !w.isDestroyed()) {
+      w.webContents.send(channel, ...args)
+    }
   }
 }
 
@@ -175,11 +182,13 @@ function createWindow(): void {
   })
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show()
+    mainWindow?.webContents.setZoomFactor(1.35)
     // Enable OS-level click-through for transparent regions.
     // { forward: true } ensures mousemove events still reach the renderer
     // so it can toggle click-through off when cursor enters interactive UI.
     mainWindow?.setIgnoreMouseEvents(true, { forward: true })
+    // NOTE: the pill is created hidden on launch. App window opens instead.
+    // ⌥+Space (or tray) surfaces the pill on demand.
     if (process.env.ELECTRON_RENDERER_URL) {
       mainWindow?.webContents.openDevTools({ mode: 'detach' })
     }
@@ -198,6 +207,184 @@ function createWindow(): void {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function createAppWindow(): void {
+  // Show Dock icon + Cmd+Tab presence for the full app experience.
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.show().catch(() => {})
+  }
+
+  if (appWindow && !appWindow.isDestroyed()) {
+    appWindow.show()
+    appWindow.focus()
+    return
+  }
+
+  const cursor = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursor)
+  const { width: sw, height: sh } = display.workAreaSize
+  const { x: dx, y: dy } = display.workArea
+
+  const bounds = lastAppWindowBounds ?? {
+    width: Math.min(1120, Math.round(sw * 0.7)),
+    height: Math.min(800, Math.round(sh * 0.82)),
+    x: dx + Math.round((sw - Math.min(1120, Math.round(sw * 0.7))) / 2),
+    y: dy + Math.round((sh - Math.min(800, Math.round(sh * 0.82))) / 2),
+  }
+
+  appWindow = new BrowserWindow({
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: 720,
+    minHeight: 520,
+    title: 'Clui CC',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 16 },
+    backgroundColor: '#1f1f1d',
+    show: false,
+    icon: join(__dirname, '../../resources/icon.icns'),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  })
+
+  appWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  appWindow.webContents.on('will-navigate', (e) => e.preventDefault())
+
+  appWindow.once('ready-to-show', () => {
+    appWindow?.show()
+    appWindow?.webContents.setZoomFactor(1.15)
+  })
+
+  appWindow.on('close', () => {
+    if (appWindow && !appWindow.isDestroyed()) {
+      lastAppWindowBounds = appWindow.getBounds()
+    }
+  })
+
+  appWindow.on('closed', () => {
+    appWindow = null
+    // Return to accessory-app mode: hides the Dock icon so the pill stays
+    // a proper overlay (doesn't steal focus from other apps).
+    if (process.platform === 'darwin' && app.dock) {
+      app.dock.hide()
+    }
+  })
+
+  const baseUrl = process.env.ELECTRON_RENDERER_URL
+  if (baseUrl) {
+    appWindow.loadURL(`${baseUrl}${baseUrl.includes('?') ? '&' : '?'}mode=app`)
+  } else {
+    appWindow.loadFile(join(__dirname, '../renderer/index.html'), { search: 'mode=app' })
+  }
+}
+
+function toggleAppWindow(): void {
+  if (appWindow && !appWindow.isDestroyed()) {
+    if (appWindow.isVisible() && appWindow.isFocused()) {
+      appWindow.hide()
+    } else {
+      appWindow.show()
+      appWindow.focus()
+    }
+  } else {
+    createAppWindow()
+  }
+}
+
+function createReadingWindow(): void {
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.show().catch(() => {})
+  }
+
+  if (readingWindow && !readingWindow.isDestroyed()) {
+    readingWindow.show()
+    readingWindow.focus()
+    return
+  }
+
+  const cursor = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursor)
+  const { width: sw, height: sh } = display.workAreaSize
+  const { x: dx, y: dy } = display.workArea
+
+  const bounds = lastReadingWindowBounds ?? {
+    width: Math.min(1280, Math.round(sw * 0.78)),
+    height: Math.min(880, Math.round(sh * 0.86)),
+    x: dx + Math.round((sw - Math.min(1280, Math.round(sw * 0.78))) / 2),
+    y: dy + Math.round((sh - Math.min(880, Math.round(sh * 0.86))) / 2),
+  }
+
+  readingWindow = new BrowserWindow({
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    minWidth: 880,
+    minHeight: 600,
+    title: 'Clui CC — Reading',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 16 },
+    backgroundColor: '#1F1B16',
+    show: false,
+    icon: join(__dirname, '../../resources/icon.icns'),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  })
+
+  readingWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  readingWindow.webContents.on('will-navigate', (e) => e.preventDefault())
+
+  readingWindow.once('ready-to-show', () => {
+    readingWindow?.show()
+  })
+
+  readingWindow.on('close', () => {
+    if (readingWindow && !readingWindow.isDestroyed()) {
+      lastReadingWindowBounds = readingWindow.getBounds()
+    }
+  })
+
+  readingWindow.on('closed', () => {
+    readingWindow = null
+    if (process.platform === 'darwin' && app.dock && !appWindow) {
+      app.dock.hide()
+    }
+  })
+
+  const baseUrl = process.env.ELECTRON_RENDERER_URL
+  if (baseUrl) {
+    readingWindow.loadURL(`${baseUrl}${baseUrl.includes('?') ? '&' : '?'}mode=reading`)
+  } else {
+    readingWindow.loadFile(join(__dirname, '../renderer/index.html'), { search: 'mode=reading' })
+  }
+}
+
+function toggleReadingWindow(): void {
+  if (readingWindow && !readingWindow.isDestroyed()) {
+    if (readingWindow.isVisible() && readingWindow.isFocused()) {
+      readingWindow.hide()
+    } else {
+      readingWindow.show()
+      readingWindow.focus()
+    }
+  } else {
+    createReadingWindow()
   }
 }
 
@@ -312,6 +499,10 @@ ipcMain.on(IPC.RESET_WINDOW_POSITION, () => {
   resetWindowPosition()
 })
 
+ipcMain.on(IPC.OPEN_APP_WINDOW, () => {
+  toggleAppWindow()
+})
+
 // ─── IPC Handlers (typed, strict) ───
 
 ipcMain.handle(IPC.START, async () => {
@@ -335,7 +526,11 @@ ipcMain.handle(IPC.START, async () => {
     if (raw) mcpServers = raw.split('\n').filter(Boolean)
   } catch {}
 
-  return { version, auth, mcpServers, projectPath: process.cwd(), homePath: require('os').homedir() }
+  const home = homedir()
+  const secondBrain = join(home, 'SecondBrain')
+  const projectPath = existsSync(secondBrain) ? secondBrain : home
+  log(`START: projectPath resolved to ${projectPath} (home=${home}, cwd=${process.cwd()})`)
+  return { version, auth, mcpServers, projectPath, homePath: home }
 })
 
 ipcMain.handle(IPC.CREATE_TAB, () => {
@@ -406,12 +601,22 @@ ipcMain.handle(IPC.CLOSE_TAB, (_event, tabId: string) => {
 })
 
 ipcMain.on(IPC.SET_PERMISSION_MODE, (_event, mode: string) => {
-  if (mode !== 'ask' && mode !== 'auto') {
+  if (mode !== 'ask' && mode !== 'auto' && mode !== 'plan') {
     log(`IPC SET_PERMISSION_MODE: invalid mode "${mode}" — ignoring`)
     return
   }
   log(`IPC SET_PERMISSION_MODE: ${mode}`)
   controlPlane.setPermissionMode(mode)
+})
+
+ipcMain.on(IPC.SET_EFFORT, (_event, effort: string) => {
+  const valid = ['low', 'medium', 'high', 'xhigh', 'max']
+  if (!valid.includes(effort)) {
+    log(`IPC SET_EFFORT: invalid effort "${effort}" — ignoring`)
+    return
+  }
+  log(`IPC SET_EFFORT: ${effort}`)
+  controlPlane.setEffort(effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max')
 })
 
 ipcMain.handle(IPC.RESPOND_PERMISSION, (_event, { tabId, questionId, optionId }: { tabId: string; questionId: string; optionId: string }) => {
@@ -943,6 +1148,231 @@ ipcMain.handle(IPC.TRANSCRIBE_AUDIO, async (_event, audioBase64: string) => {
   }
 })
 
+// ─── Text-to-speech (edge-tts + afplay) ───
+//
+// Single playback at a time. A new SPEAK_TEXT call cancels the previous one.
+// edge-tts writes an mp3 to a temp file, then afplay plays it; both pids are
+// tracked so STOP_SPEAKING can kill them.
+let ttsSynth: import('child_process').ChildProcess | null = null
+let ttsPlay: import('child_process').ChildProcess | null = null
+let ttsTmpFile: string | null = null
+
+function stopTtsNow(): void {
+  try { ttsPlay?.kill('SIGTERM') } catch {}
+  try { ttsSynth?.kill('SIGTERM') } catch {}
+  ttsPlay = null
+  ttsSynth = null
+  if (ttsTmpFile) {
+    try { require('fs').unlinkSync(ttsTmpFile) } catch {}
+    ttsTmpFile = null
+  }
+}
+
+ipcMain.handle(IPC.STOP_SPEAKING, () => {
+  stopTtsNow()
+})
+
+ipcMain.handle(IPC.SPEAK_TEXT, async (_event, arg: { text: string; voice?: string } | string): Promise<{ ok: boolean; error?: string }> => {
+  const text = typeof arg === 'string' ? arg : arg.text
+  const voice = (typeof arg === 'object' && arg.voice) || 'en-GB-RyanNeural'
+  const { spawn } = require('child_process')
+  const { tmpdir } = require('os')
+  const { existsSync } = require('fs')
+  const { join } = require('path')
+
+  stopTtsNow()
+
+  if (!text || !text.trim()) {
+    return { ok: false, error: 'Empty text' }
+  }
+
+  const edgeCandidates = [
+    '/Library/Frameworks/Python.framework/Versions/3.13/bin/edge-tts',
+    '/opt/homebrew/bin/edge-tts',
+    '/usr/local/bin/edge-tts',
+    join(homedir(), '.local/bin/edge-tts'),
+  ]
+  let edgeBin = ''
+  for (const c of edgeCandidates) {
+    if (existsSync(c)) { edgeBin = c; break }
+  }
+  if (!edgeBin) {
+    return { ok: false, error: 'edge-tts not found. Install with: pip install edge-tts' }
+  }
+
+  const mp3 = join(tmpdir(), `clui-tts-${Date.now()}.mp3`)
+  ttsTmpFile = mp3
+
+  // Strip markdown artefacts that read aloud poorly (backticks, asterisks, headings, link syntax).
+  const clean = text
+    .replace(/```[\s\S]*?```/g, ' code block ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20000)
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(edgeBin, ['--voice', voice, '--text', clean, '--write-media', mp3], { stdio: ['ignore', 'ignore', 'pipe'] })
+      ttsSynth = child
+      let stderr = ''
+      child.stderr?.on('data', (d: Buffer) => { stderr += d.toString() })
+      child.on('error', (err: Error) => reject(err))
+      child.on('close', (code: number | null) => {
+        if (ttsSynth !== child) return reject(new Error('cancelled'))
+        ttsSynth = null
+        if (code === 0 && existsSync(mp3)) resolve()
+        else reject(new Error(stderr.trim() || `edge-tts exited with code ${code}`))
+      })
+    })
+
+    const play = spawn('/usr/bin/afplay', [mp3], { stdio: 'ignore' })
+    ttsPlay = play
+    play.on('close', () => {
+      if (ttsPlay === play) {
+        ttsPlay = null
+        if (ttsTmpFile === mp3) {
+          try { require('fs').unlinkSync(mp3) } catch {}
+          ttsTmpFile = null
+        }
+      }
+    })
+
+    return { ok: true }
+  } catch (err: any) {
+    stopTtsNow()
+    return { ok: false, error: err.message || 'TTS failed' }
+  }
+})
+
+// ─── Skill discovery ──────────────────────────────────────────────────────
+//
+// The CLI's init `skills` field is incomplete. Enumerate the truth from disk:
+//   ~/.claude/skills/<Name>/SKILL.md   (frontmatter: name, description)
+//   ~/.claude/commands/<name>.md       (frontmatter: description)
+//   ~/.claude/plugins/<marketplace>/<plugin>/skills/<Name>/SKILL.md (plugin skills)
+//
+function parseFrontmatter(text: string): Record<string, string> {
+  const m = text.match(/^---\s*\n([\s\S]*?)\n---/)
+  if (!m) return {}
+  const out: Record<string, string> = {}
+  for (const line of m[1].split('\n')) {
+    const kv = line.match(/^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/)
+    if (!kv) continue
+    let v = kv[2].trim()
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1)
+    }
+    out[kv[1]] = v
+  }
+  return out
+}
+
+function shortDescription(full: string): string {
+  if (!full) return ''
+  // Strip the trigger-bait suffixes so the tooltip stays readable.
+  let s = full.split(/\.\s+USE WHEN|USE WHEN/)[0].trim()
+  s = s.split(/\.\s+Do NOT trigger|\.\s+Also trigger/)[0].trim()
+  s = s.replace(/\s+/g, ' ')
+  if (s.length > 140) s = s.slice(0, 137).trimEnd() + '…'
+  return s
+}
+
+ipcMain.handle(IPC.READING_LIST_BOOKS, () => {
+  try { return readingListBooks() } catch (e) { log(`reading-list-books: ${String(e)}`); return [] }
+})
+ipcMain.handle(IPC.READING_LOAD_BOOK, (_event, slug: string) => {
+  try { return readingLoadBook(slug) } catch (e) { log(`reading-load-book: ${String(e)}`); throw e }
+})
+ipcMain.handle(IPC.READING_LOAD_CHAPTER, (_event, { slug, file }: { slug: string; file: string }) => {
+  try { return readingLoadChapter(slug, file) } catch (e) { log(`reading-load-chapter: ${String(e)}`); throw e }
+})
+ipcMain.handle(IPC.READING_APPEND_SESSION, (_event, { slug, entry }: { slug: string; entry: Record<string, unknown> }) => {
+  try { readingAppendSession(slug, entry); return { ok: true } } catch (e) { log(`reading-append-session: ${String(e)}`); return { ok: false, error: String(e) } }
+})
+ipcMain.handle(IPC.READING_LOAD_ANNOTATIONS, (_event, slug: string) => {
+  try { return readingLoadAnnotations(slug) } catch (e) { log(`reading-load-annotations: ${String(e)}`); throw e }
+})
+ipcMain.handle(IPC.READING_SAVE_ANNOTATIONS, (_event, { slug, data }: { slug: string; data: AnnotationsFile }) => {
+  try { readingSaveAnnotations(slug, data); return { ok: true } } catch (e) { log(`reading-save-annotations: ${String(e)}`); return { ok: false, error: String(e) } }
+})
+
+ipcMain.handle(IPC.LIST_SKILLS, async () => {
+  const { readdirSync, readFileSync, existsSync, statSync } = require('fs')
+  const { join } = require('path')
+  const claudeDir = join(homedir(), '.claude')
+  const out: Array<{ name: string; description: string; kind: 'skill' | 'command' }> = []
+  const seen = new Set<string>()
+
+  const addSkill = (name: string, desc: string, kind: 'skill' | 'command') => {
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    out.push({ name, description: shortDescription(desc), kind })
+  }
+
+  // ~/.claude/skills/<Name>/SKILL.md
+  const skillsDir = join(claudeDir, 'skills')
+  if (existsSync(skillsDir)) {
+    for (const entry of readdirSync(skillsDir)) {
+      const skillMd = join(skillsDir, entry, 'SKILL.md')
+      if (!existsSync(skillMd)) continue
+      try {
+        const fm = parseFrontmatter(readFileSync(skillMd, 'utf-8'))
+        const name = fm.name || entry
+        addSkill(name, fm.description || '', 'skill')
+      } catch {}
+    }
+  }
+
+  // ~/.claude/commands/<name>.md
+  const commandsDir = join(claudeDir, 'commands')
+  if (existsSync(commandsDir)) {
+    for (const file of readdirSync(commandsDir)) {
+      if (!file.endsWith('.md')) continue
+      try {
+        const fm = parseFrontmatter(readFileSync(join(commandsDir, file), 'utf-8'))
+        const name = file.replace(/\.md$/, '')
+        addSkill(name, fm.description || '', 'command')
+      } catch {}
+    }
+  }
+
+  // ~/.claude/plugins/**/skills/<Name>/SKILL.md
+  const pluginsRoot = join(claudeDir, 'plugins')
+  if (existsSync(pluginsRoot)) {
+    const walk = (dir: string, depth: number) => {
+      if (depth > 5) return
+      let entries: string[] = []
+      try { entries = readdirSync(dir) } catch { return }
+      for (const e of entries) {
+        const p = join(dir, e)
+        let st
+        try { st = statSync(p) } catch { continue }
+        if (!st.isDirectory()) continue
+        const skillMd = join(p, 'SKILL.md')
+        if (existsSync(skillMd)) {
+          try {
+            const fm = parseFrontmatter(readFileSync(skillMd, 'utf-8'))
+            const name = fm.name || e
+            addSkill(name, fm.description || '', 'skill')
+          } catch {}
+        } else {
+          walk(p, depth + 1)
+        }
+      }
+    }
+    walk(pluginsRoot, 0)
+  }
+
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return out
+})
+
 ipcMain.handle(IPC.GET_DIAGNOSTICS, () => {
   const { readFileSync, existsSync } = require('fs')
   const health = controlPlane.getHealth()
@@ -1110,6 +1540,11 @@ app.whenReady().then(async () => {
   createWindow()
   snapshotWindowState('after createWindow')
 
+  // Launch behaviour: show the full app window by default so clicking the
+  // Dock/Spotlight icon gives Lee the "proper" window. The pill stays hidden
+  // in the background ready for ⌥+Space.
+  createAppWindow()
+
   if (SPACES_DEBUG) {
     mainWindow?.on('show', () => snapshotWindowState('event window show'))
     mainWindow?.on('hide', () => snapshotWindowState('event window hide'))
@@ -1143,6 +1578,8 @@ app.whenReady().then(async () => {
     log('Alt+Space shortcut registration failed — macOS input sources may claim it')
   }
   globalShortcut.register('CommandOrControl+Shift+K', () => toggleWindow('shortcut Cmd/Ctrl+Shift+K'))
+  globalShortcut.register('Alt+Shift+Space', () => toggleAppWindow())
+  globalShortcut.register('Alt+Shift+R', () => toggleReadingWindow())
 
   const trayIconPath = join(__dirname, '../../resources/trayTemplate.png')
   const trayIcon = nativeImage.createFromPath(trayIconPath)
@@ -1152,7 +1589,10 @@ app.whenReady().then(async () => {
   tray.on('click', () => toggleWindow('tray click'))
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Show Clui CC', click: () => showWindow('tray menu') },
+      { label: 'Show Overlay', accelerator: 'Alt+Space', click: () => showWindow('tray menu') },
+      { label: 'Open App Window', accelerator: 'Alt+Shift+Space', click: () => toggleAppWindow() },
+      { label: 'Open Reading Window', accelerator: 'Alt+Shift+R', click: () => toggleReadingWindow() },
+      { type: 'separator' },
       { label: 'Quit', click: () => { app.quit() } },
     ])
   )
@@ -1161,7 +1601,16 @@ app.whenReady().then(async () => {
   // webContents.focus() triggers applicationDidBecomeActive on some macOS versions).
   // Using showWindow here instead of toggleWindow prevents the re-entry race where
   // a summon immediately hides itself because activate fires mid-show.
-  app.on('activate', () => showWindow('app activate'))
+  // Dock-icon click / cmd-tab summons the full app window by default.
+  // If it doesn't exist (user quit it), recreate it.
+  app.on('activate', () => {
+    if (appWindow && !appWindow.isDestroyed()) {
+      appWindow.show()
+      appWindow.focus()
+    } else {
+      createAppWindow()
+    }
+  })
 })
 
 app.on('will-quit', () => {

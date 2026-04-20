@@ -109,8 +109,22 @@ export interface PermissionEvent {
   uuid: string
 }
 
+export interface UserEvent {
+  type: 'user'
+  message: {
+    role: 'user'
+    content: Array<
+      | { type: 'text'; text: string }
+      | { type: 'tool_result'; tool_use_id: string; content: string | Array<{ type: string; text?: string }>; is_error?: boolean }
+    >
+  }
+  parent_tool_use_id: string | null
+  session_id: string
+  uuid: string
+}
+
 // Union of all possible top-level events
-export type ClaudeEvent = InitEvent | StreamEvent | AssistantEvent | RateLimitEvent | ResultEvent | PermissionEvent | UnknownEvent
+export type ClaudeEvent = InitEvent | StreamEvent | AssistantEvent | UserEvent | RateLimitEvent | ResultEvent | PermissionEvent | UnknownEvent
 
 export interface UnknownEvent {
   type: string
@@ -178,6 +192,9 @@ export interface Message {
   content: string
   toolName?: string
   toolInput?: string
+  toolUseId?: string
+  toolResult?: string
+  toolResultIsError?: boolean
   toolStatus?: 'running' | 'completed' | 'error'
   timestamp: number
 }
@@ -198,6 +215,7 @@ export type NormalizedEvent =
   | { type: 'tool_call'; toolName: string; toolId: string; index: number }
   | { type: 'tool_call_update'; toolId: string; partialInput: string }
   | { type: 'tool_call_complete'; index: number }
+  | { type: 'tool_result'; toolUseId: string; content: string; isError?: boolean }
   | { type: 'task_update'; message: AssistantMessagePayload }
   | { type: 'task_complete'; result: string; costUsd: number; durationMs: number; numTurns: number; usage: UsageData; sessionId: string; permissionDenials?: Array<{ toolName: string; toolUseId: string }> }
   | { type: 'error'; message: string; isError: boolean; sessionId?: string }
@@ -221,6 +239,10 @@ export interface RunOptions {
   hookSettingsPath?: string
   /** Extra directories to add via --add-dir (session-preserving) */
   addDirs?: string[]
+  /** Claude --permission-mode value. Defaults to bypassPermissions in Clui CC. */
+  claudePermissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'
+  /** Claude --effort value. Defaults to medium if unset. */
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 }
 
 // ─── Control Plane Types ───
@@ -343,6 +365,7 @@ export const IPC = {
   START_WINDOW_DRAG: 'clui:start-window-drag',
   RESET_WINDOW_POSITION: 'clui:reset-window-position',
   IS_VISIBLE: 'clui:is-visible',
+  OPEN_APP_WINDOW: 'clui:open-app-window',
 
   // Skill provisioning (main → renderer)
   SKILL_STATUS: 'clui:skill-status',
@@ -359,6 +382,22 @@ export const IPC = {
 
   // Permission mode
   SET_PERMISSION_MODE: 'clui:set-permission-mode',
+  SET_EFFORT: 'clui:set-effort',
+
+  // Text-to-speech
+  SPEAK_TEXT: 'clui:speak-text',
+  STOP_SPEAKING: 'clui:stop-speaking',
+
+  // Skill discovery (disk scan)
+  LIST_SKILLS: 'clui:list-skills',
+
+  // Reading mode (Marginalia)
+  READING_LIST_BOOKS: 'clui:reading-list-books',
+  READING_LOAD_BOOK: 'clui:reading-load-book',
+  READING_LOAD_CHAPTER: 'clui:reading-load-chapter',
+  READING_APPEND_SESSION: 'clui:reading-append-session',
+  READING_LOAD_ANNOTATIONS: 'clui:reading-load-annotations',
+  READING_SAVE_ANNOTATIONS: 'clui:reading-save-annotations',
 
   // Legacy (kept for backward compat during migration)
   STREAM_EVENT: 'clui:stream-event',

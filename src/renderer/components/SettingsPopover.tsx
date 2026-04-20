@@ -5,6 +5,7 @@ import { DotsThree, Bell, ArrowsOutSimple, Moon } from '@phosphor-icons/react'
 import { useThemeStore } from '../theme'
 import { useSessionStore } from '../stores/sessionStore'
 import { usePopoverLayer } from './PopoverLayer'
+import { computePopoverPos } from './popover-pos'
 import { useColors } from '../theme'
 
 function RowToggle({
@@ -62,28 +63,20 @@ export function SettingsPopover() {
   const updatePos = useCallback(() => {
     if (!triggerRef.current) return
     const rect = triggerRef.current.getBoundingClientRect()
-    const gap = 6 // Match HistoryPicker spacing exactly.
-    const margin = 8
     const right = window.innerWidth - rect.right
 
     if (isExpanded) {
-      // Keep anchored below trigger (so it never covers the dots button),
-      // and shrink if needed instead of shifting upward onto the trigger.
-      const top = rect.bottom + gap
+      const top = rect.bottom + 6
       setPos({
         top,
         right,
-        maxHeight: Math.max(120, window.innerHeight - top - margin),
+        maxHeight: Math.max(120, window.innerHeight - top - 8),
       })
       return
     }
 
-    // Same logic as HistoryPicker for collapsed mode: open upward from trigger.
-    setPos({
-      bottom: window.innerHeight - rect.top + gap,
-      right,
-      maxHeight: undefined,
-    })
+    const p = computePopoverPos({ rect, estimatedHeight: 220 })
+    setPos({ ...p, right })
   }, [isExpanded])
 
   useEffect(() => {

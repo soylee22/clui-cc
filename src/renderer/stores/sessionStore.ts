@@ -59,7 +59,15 @@ interface State {
   /** User's preferred model override (null = use default) */
   preferredModel: string | null
   /** Global permission mode: 'ask' shows cards, 'auto' auto-approves all tool calls */
-  permissionMode: 'ask' | 'auto'
+  permissionMode: 'ask' | 'auto' | 'plan'
+  /** Claude reasoning effort for new runs */
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  /** edge-tts voice id for "Read aloud" button */
+  ttsVoice: string
+  /** When true, auto-read the final assistant message when each turn completes */
+  autoSpeak: boolean
+  /** Skills/commands discovered on disk — source of truth for the slash menu */
+  availableSkills: Array<{ name: string; description: string; kind: 'skill' | 'command' }>
 
   // Marketplace state
   marketplaceOpen: boolean
@@ -74,7 +82,11 @@ interface State {
   // Actions
   initStaticInfo: () => Promise<void>
   setPreferredModel: (model: string | null) => void
-  setPermissionMode: (mode: 'ask' | 'auto') => void
+  setPermissionMode: (mode: 'ask' | 'auto' | 'plan') => void
+  setEffort: (effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max') => void
+  setTtsVoice: (voice: string) => void
+  setAutoSpeak: (on: boolean) => void
+  loadAvailableSkills: () => Promise<void>
   createTab: () => Promise<string>
   selectTab: (tabId: string) => void
   closeTab: (tabId: string) => void
@@ -155,7 +167,11 @@ export const useSessionStore = create<State>((set, get) => ({
   isExpanded: false,
   staticInfo: null,
   preferredModel: null,
-  permissionMode: 'ask',
+  permissionMode: 'auto',
+  effort: 'medium',
+  ttsVoice: (typeof localStorage !== 'undefined' && localStorage.getItem('clui:ttsVoice')) || 'en-GB-RyanNeural',
+  autoSpeak: typeof localStorage !== 'undefined' && localStorage.getItem('clui:autoSpeak') === '1',
+  availableSkills: [],
 
   // Marketplace
   marketplaceOpen: false,
@@ -170,15 +186,24 @@ export const useSessionStore = create<State>((set, get) => ({
   initStaticInfo: async () => {
     try {
       const result = await window.clui.start()
-      set({
+      const projectPath = result.projectPath || '~'
+      const homePath = result.homePath || '~'
+      set((s) => ({
         staticInfo: {
           version: result.version || 'unknown',
           email: result.auth?.email || null,
           subscriptionType: result.auth?.subscriptionType || null,
-          projectPath: result.projectPath || '~',
-          homePath: result.homePath || '~',
+          projectPath,
+          homePath,
         },
-      })
+        // Promote the initial tab to the project default so new users land in
+        // ~/SecondBrain without needing to click Choose folder.
+        tabs: s.tabs.map((t) =>
+          !t.hasChosenDirectory && projectPath !== homePath
+            ? { ...t, workingDirectory: projectPath, hasChosenDirectory: true }
+            : t,
+        ),
+      }))
     } catch {}
   },
 
@@ -191,14 +216,41 @@ export const useSessionStore = create<State>((set, get) => ({
     window.clui.setPermissionMode(mode)
   },
 
+  setEffort: (effort) => {
+    set({ effort })
+    window.clui.setEffort(effort)
+  },
+
+  setTtsVoice: (voice) => {
+    set({ ttsVoice: voice })
+    try { localStorage.setItem('clui:ttsVoice', voice) } catch {}
+  },
+
+  setAutoSpeak: (on) => {
+    set({ autoSpeak: on })
+    try { localStorage.setItem('clui:autoSpeak', on ? '1' : '0') } catch {}
+    if (!on) window.clui.stopSpeaking()
+  },
+
+  loadAvailableSkills: async () => {
+    try {
+      const skills = await window.clui.listSkills()
+      set({ availableSkills: skills })
+    } catch {}
+  },
+
   createTab: async () => {
-    const homeDir = get().staticInfo?.homePath || '~'
+    const staticInfo = get().staticInfo
+    const homeDir = staticInfo?.homePath || '~'
+    const defaultDir = staticInfo?.projectPath || homeDir
+    const hasDefault = !!staticInfo?.projectPath && staticInfo.projectPath !== homeDir
     try {
       const { tabId } = await window.clui.createTab()
       const tab: TabState = {
         ...makeLocalTab(),
         id: tabId,
-        workingDirectory: homeDir,
+        workingDirectory: defaultDir,
+        hasChosenDirectory: hasDefault,
       }
       set((s) => ({
         tabs: [...s.tabs, tab],
@@ -207,7 +259,8 @@ export const useSessionStore = create<State>((set, get) => ({
       return tabId
     } catch {
       const tab = makeLocalTab()
-      tab.workingDirectory = homeDir
+      tab.workingDirectory = defaultDir
+      tab.hasChosenDirectory = hasDefault
       set((s) => ({
         tabs: [...s.tabs, tab],
         activeTabId: tab.id,
@@ -688,11 +741,23 @@ export const useSessionStore = create<State>((set, get) => ({
                 content: '',
                 toolName: event.toolName,
                 toolInput: '',
+                toolUseId: event.toolId,
                 toolStatus: 'running',
                 timestamp: Date.now(),
               },
             ]
             break
+
+          case 'tool_result': {
+            const msgs = [...updated.messages]
+            const match = msgs.find((m) => m.role === 'tool' && m.toolUseId === event.toolUseId)
+            if (match) {
+              match.toolResult = event.content
+              match.toolResultIsError = event.isError
+            }
+            updated.messages = msgs
+            break
+          }
 
           case 'tool_call_update': {
             const msgs = [...updated.messages]

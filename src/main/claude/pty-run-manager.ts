@@ -354,9 +354,12 @@ export class PtyRunManager extends EventEmitter {
 
     // Build args for interactive mode (no -p flag)
     const args: string[] = [
-      '--permission-mode', 'default',
+      '--permission-mode', options.claudePermissionMode || 'bypassPermissions',
     ]
 
+    if (options.effort) {
+      args.push('--effort', options.effort)
+    }
     if (options.sessionId) {
       args.push('--resume', options.sessionId)
     }

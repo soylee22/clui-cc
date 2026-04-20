@@ -4,6 +4,7 @@ import type {
   StreamEvent,
   InitEvent,
   AssistantEvent,
+  UserEvent,
   ResultEvent,
   RateLimitEvent,
   PermissionEvent,
@@ -27,6 +28,9 @@ export function normalize(raw: ClaudeEvent): NormalizedEvent[] {
 
     case 'assistant':
       return normalizeAssistant(raw as AssistantEvent)
+
+    case 'user':
+      return normalizeUser(raw as UserEvent)
 
     case 'result':
       return normalizeResult(raw as ResultEvent)
@@ -113,6 +117,28 @@ function normalizeAssistant(event: AssistantEvent): NormalizedEvent[] {
     type: 'task_update',
     message: event.message,
   }]
+}
+
+function normalizeUser(event: UserEvent): NormalizedEvent[] {
+  const out: NormalizedEvent[] = []
+  const blocks = event.message?.content || []
+  for (const b of blocks) {
+    if (b.type === 'tool_result') {
+      let text = ''
+      if (typeof b.content === 'string') {
+        text = b.content
+      } else if (Array.isArray(b.content)) {
+        text = b.content.map((c) => (c.type === 'text' && c.text ? c.text : '')).join('')
+      }
+      out.push({
+        type: 'tool_result',
+        toolUseId: b.tool_use_id,
+        content: text,
+        isError: b.is_error === true,
+      })
+    }
+  }
+  return out
 }
 
 function normalizeResult(event: ResultEvent): NormalizedEvent[] {

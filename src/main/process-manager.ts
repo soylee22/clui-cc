@@ -75,7 +75,7 @@ export class ProcessManager extends EventEmitter {
       '--output-format', 'stream-json',
       '--verbose',
       '--include-partial-messages',
-      '--permission-mode', 'acceptEdits',
+      '--permission-mode', 'bypassPermissions',
       '--chrome',
     ]
 
