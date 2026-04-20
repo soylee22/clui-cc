@@ -142,6 +142,27 @@ function LoadingAnimation({ stage, current, total, message }: {
   const currentStageIdx = stageIndex[stage] ?? 0
   const annotatePct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0
 
+  // Tick every 500ms so elapsed + ETA stay live.
+  const [, setNow] = React.useState(0)
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow((n) => n + 1), 500)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const startedAt = useReadingStore((s) => s.addBook.startedAt)
+  const annotateStartedAt = useReadingStore((s) => s.addBook.annotateStartedAt)
+  const elapsed = startedAt ? Math.floor((Date.now() - startedAt) / 1000) : 0
+
+  // ETA only makes sense once annotating is underway and at least one
+  // chapter has finished. Extrapolate linearly from chapters-per-second.
+  let eta: number | null = null
+  if (stage === 'annotating' && annotateStartedAt && current > 0 && total > 0) {
+    const annElapsed = (Date.now() - annotateStartedAt) / 1000
+    const perChapter = annElapsed / current
+    const remaining = total - current
+    eta = Math.max(0, Math.round(perChapter * remaining))
+  }
+
   return (
     <div className="addbook-body">
       <div className="addbook-stages">
@@ -170,9 +191,24 @@ function LoadingAnimation({ stage, current, total, message }: {
         </div>
       )}
 
+      <div className="addbook-timing">
+        <span>elapsed {formatDuration(elapsed)}</span>
+        {eta != null && <span className="addbook-eta">· ~{formatDuration(eta)} remaining</span>}
+      </div>
+
       {message && <div className="addbook-message">{message}</div>}
     </div>
   )
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  const mm = m % 60
+  return mm ? `${h}h ${mm}m` : `${h}h`
 }
 
 function StagePip({ active, done, Icon, label }: {

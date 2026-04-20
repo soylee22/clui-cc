@@ -36,6 +36,11 @@ export interface AddBookFlowState {
   titleDraft: string
   authorDraft: string
   slugDraft: string
+  /** Epoch ms when the pipeline started (post-form submit), used for
+   * elapsed + ETA computation. */
+  startedAt: number | null
+  /** Epoch ms when the annotate stage started — better ETA base. */
+  annotateStartedAt: number | null
 }
 
 export interface ChapterManifestEntry {
@@ -354,6 +359,8 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     titleDraft: '',
     authorDraft: '',
     slugDraft: '',
+    startedAt: null,
+    annotateStartedAt: null,
   },
   activeSlug: null,
   meta: null,
@@ -674,6 +681,8 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
         titleDraft: '',
         authorDraft: '',
         slugDraft: '',
+        startedAt: null,
+        annotateStartedAt: null,
       },
     })
   },
@@ -685,7 +694,7 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   submitAddBook: async () => {
     const { addBook } = get()
     if (!addBook.epubPath || !addBook.titleDraft || !addBook.authorDraft || !addBook.slugDraft) return
-    set((s) => ({ addBook: { ...s.addBook, stage: 'converting', message: 'Starting…', current: 0, total: 0, error: null } }))
+    set((s) => ({ addBook: { ...s.addBook, stage: 'converting', message: 'Starting…', current: 0, total: 0, error: null, startedAt: Date.now(), annotateStartedAt: null } }))
     try {
       const result = await window.clui.readingAddBook({
         epubPath: addBook.epubPath,
@@ -707,16 +716,21 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   },
 
   applyAddBookProgress: (evt) => {
-    set((s) => ({
-      addBook: {
-        ...s.addBook,
-        stage: (evt.stage as AddBookFlowState['stage']) || s.addBook.stage,
-        message: evt.message ?? s.addBook.message,
-        current: evt.current ?? s.addBook.current,
-        total: evt.total ?? s.addBook.total,
-        error: evt.error ?? s.addBook.error,
-      },
-    }))
+    set((s) => {
+      const nextStage = (evt.stage as AddBookFlowState['stage']) || s.addBook.stage
+      const enteringAnnotate = s.addBook.stage !== 'annotating' && nextStage === 'annotating'
+      return {
+        addBook: {
+          ...s.addBook,
+          stage: nextStage,
+          message: evt.message ?? s.addBook.message,
+          current: evt.current ?? s.addBook.current,
+          total: evt.total ?? s.addBook.total,
+          error: evt.error ?? s.addBook.error,
+          annotateStartedAt: enteringAnnotate ? Date.now() : s.addBook.annotateStartedAt,
+        },
+      }
+    })
   },
 
   distilToWiki: async () => {

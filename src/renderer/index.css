@@ -1133,6 +1133,18 @@ html[data-clui-mode="reading"] ::-webkit-scrollbar-thumb:hover {
   font-style: italic;
   min-height: 1.4em;
 }
+.addbook-timing {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--reading-ink-faint);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.02em;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.addbook-eta { color: var(--reading-accent); }
 .addbook-success, .addbook-error {
   display: flex;
   flex-direction: column;
