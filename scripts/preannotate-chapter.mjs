@@ -117,6 +117,7 @@ Critical rules:
 3. Claude_note is 30-90 words. No markdown headings inside the note. Italics and bold OK.
 4. Use British English spelling.
 5. Spread the annotations across the chapter — not all on the first few paragraphs.
+6. **WRITE AS YOURSELF, NOT AS LEE.** Use first person: "I think…", "my hunch is…", "I'd push back on…". NEVER attribute opinions to Lee with "you think X" or "your view is X" — Lee is reading your margin notes, he doesn't want you ventriloquising him. The annotation is YOUR reaction to the passage. He may disagree in the reply thread.
 
 Output format: a single JSON array of 16 objects. No prose, no markdown fencing, no commentary. Just [{...}, {...}, ...].
 

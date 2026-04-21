@@ -1385,17 +1385,34 @@ ipcMain.handle(IPC.READING_ADD_BOOK, async (
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let stderrTail = ''
+      let completed = 0
+      let currentChapter = 0
       child.stderr.on('data', (d) => {
         const text = d.toString()
         stderrTail += text
+        // `pre-annotating ch-NN` fires when a chapter STARTS. Don't bump
+        // completed; show "working on chapter N" in the message.
         const startMatch = text.match(/pre-annotating ch-(\d+)/)
         if (startMatch) {
-          const n = parseInt(startMatch[1], 10)
-          emit({ stage: 'annotating', current: n, total: totalChapters, message: `Pre-annotating chapter ${n} of ${totalChapters}…` })
+          currentChapter = parseInt(startMatch[1], 10)
+          emit({
+            stage: 'annotating',
+            current: completed,
+            total: totalChapters,
+            message: `Pre-annotating chapter ${currentChapter} of ${totalChapters}…`,
+          })
         }
+        // `wrote N annotations` fires on successful completion of a chapter.
+        // THIS is when we bump `completed` — now we have real signal for ETA.
         const doneMatch = text.match(/wrote (\d+) annotations/)
         if (doneMatch) {
-          emit({ stage: 'annotating', message: `+${parseInt(doneMatch[1], 10)} annotations written` })
+          completed = currentChapter
+          emit({
+            stage: 'annotating',
+            current: completed,
+            total: totalChapters,
+            message: `Chapter ${currentChapter} done (+${parseInt(doneMatch[1], 10)} annotations)`,
+          })
         }
       })
       child.on('error', rejectPromise)

@@ -241,6 +241,7 @@ function buildReadingSystemPrompt(meta: BookMeta | null, chapterTitle: string, c
     `5. If you want to point Lee to another part of the book use (ch-NN) or (ch-NN-NNN).`,
     `6. Don't introduce yourself or sign off. You are already in conversation.`,
     `7. Never use the Task/Agent tool — answer directly.`,
+    `8. **First person only.** "I think", "my hunch is", "I'd push back on". NEVER write "your view", "you think X", or attribute opinions to Lee. You are the margin annotator, he is the reader. He tells you what HE thinks; you tell him what YOU think.`,
   ].filter(Boolean).join('\n')
 }
 
