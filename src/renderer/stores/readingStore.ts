@@ -202,6 +202,7 @@ interface ReadingState {
   submitAddBook: () => Promise<void>
   applyAddBookProgress: (evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => void
   distilToWiki: () => Promise<{ ok: boolean; path?: string; error?: string }>
+  deleteBookFromLibrary: (slug: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 // ─── Reading-mode Claude project path ───
@@ -746,6 +747,30 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
       return { ok: false, error: (e as Error).message }
     } finally {
       set({ savingNow: false })
+    }
+  },
+
+  deleteBookFromLibrary: async (slug) => {
+    try {
+      const result = await window.clui.readingDeleteBook(slug)
+      if (!result.ok) return result
+      // If the active book is the one being deleted, close it first.
+      if (get().activeSlug === slug) {
+        set({
+          activeSlug: null,
+          meta: null,
+          manifest: null,
+          chapterNumber: null,
+          chapterMarkdown: null,
+          lastPid: null,
+          annotations: [],
+          activeAnnotationId: null,
+        })
+      }
+      await get().reloadLibrary()
+      return result
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
     }
   },
 }))

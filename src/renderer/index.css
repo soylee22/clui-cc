@@ -918,6 +918,28 @@ html[data-clui-mode="reading"] ::-webkit-scrollbar-thumb:hover {
   color: var(--reading-accent);
   font-weight: 600;
 }
+.library-card-delete {
+  margin-left: auto;
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--reading-ink-faint);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.library-card:hover .library-card-delete { opacity: 0.7; }
+.library-card-delete:hover { opacity: 1; color: #B53E3E; border-color: #B53E3E; background: color-mix(in srgb, #B53E3E 10%, transparent); }
+.library-card-delete.is-confirming {
+  opacity: 1;
+  color: #B53E3E;
+  border-color: #B53E3E;
+  background: color-mix(in srgb, #B53E3E 15%, var(--reading-paper));
+}
 .library-card-add {
   align-items: center;
   justify-content: center;

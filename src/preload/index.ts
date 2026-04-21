@@ -71,6 +71,9 @@ export interface CluiAPI {
   onReadingAddBookProgress(callback: (evt: { stage: string; message?: string; current?: number; total?: number; error?: string }) => void): () => void
   /** Distil the current session's annotations into wiki/references/&lt;book&gt;.md. */
   readingDistilToWiki(slug: string): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** Permanently delete a book from the Marginalia library (reading/&lt;slug&gt;/).
+   * Does not touch raw/ or wiki/. */
+  readingDeleteBook(slug: string): Promise<{ ok: boolean; error?: string }>
 
   // ─── Window management ───
   resizeHeight(height: number): void
@@ -156,6 +159,7 @@ const api: CluiAPI = {
     return () => ipcRenderer.removeListener(IPC.READING_ADD_BOOK_PROGRESS, handler)
   },
   readingDistilToWiki: (slug) => ipcRenderer.invoke(IPC.READING_DISTIL_TO_WIKI, slug),
+  readingDeleteBook: (slug) => ipcRenderer.invoke(IPC.READING_DELETE_BOOK, slug),
 
   // ─── Window management ───
   resizeHeight: (height) => ipcRenderer.send(IPC.RESIZE_HEIGHT, height),

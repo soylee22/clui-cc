@@ -1,5 +1,5 @@
-import React from 'react'
-import { BookOpen, Plus, Highlighter, ChatCircleText, ClockCounterClockwise } from '@phosphor-icons/react'
+import React, { useState } from 'react'
+import { BookOpen, Plus, Highlighter, ChatCircleText, ClockCounterClockwise, Trash } from '@phosphor-icons/react'
 import { useReadingStore, type BookLibraryEntry } from '../../stores/readingStore'
 
 /** Format "5 days ago", "just now", etc. for a book's last-opened
@@ -35,6 +35,7 @@ export function LibraryView() {
   const booksLoaded = useReadingStore((s) => s.booksLoaded)
   const openBook = useReadingStore((s) => s.openBook)
   const startAddBook = useReadingStore((s) => s.startAddBook)
+  const deleteBookFromLibrary = useReadingStore((s) => s.deleteBookFromLibrary)
 
   return (
     <div className="library-root">
@@ -48,7 +49,12 @@ export function LibraryView() {
         )}
         <div className="library-grid">
           {library.map((b) => (
-            <LibraryCard key={b.slug} book={b} onOpen={() => void openBook(b.slug)} />
+            <LibraryCard
+              key={b.slug}
+              book={b}
+              onOpen={() => void openBook(b.slug)}
+              onDelete={() => void deleteBookFromLibrary(b.slug)}
+            />
           ))}
           <button
             type="button"
@@ -66,7 +72,12 @@ export function LibraryView() {
   )
 }
 
-function LibraryCard({ book, onOpen }: { book: BookLibraryEntry; onOpen: () => void }) {
+function LibraryCard({ book, onOpen, onDelete }: {
+  book: BookLibraryEntry
+  onOpen: () => void
+  onDelete: () => void
+}) {
+  const [confirming, setConfirming] = useState(false)
   const progress = book.totalChapters > 0 ? (book.visitedChapters / book.totalChapters) : 0
   const progressPct = Math.round(progress * 100)
   const resumeLabel =
@@ -82,6 +93,24 @@ function LibraryCard({ book, onOpen }: { book: BookLibraryEntry; onOpen: () => v
           <div className="library-card-title">{book.title}</div>
           <div className="library-card-author">{book.author}</div>
         </div>
+        <button
+          type="button"
+          className={`library-card-delete ${confirming ? 'is-confirming' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (!confirming) {
+              setConfirming(true)
+              setTimeout(() => setConfirming(false), 3000)
+            } else {
+              onDelete()
+            }
+          }}
+          aria-label={confirming ? 'Confirm delete' : 'Delete book from library'}
+          title={confirming ? 'Click again to confirm delete' : 'Delete book'}
+        >
+          <Trash size={12} weight={confirming ? 'fill' : 'regular'} />
+          {confirming && <span style={{ marginLeft: 4, fontSize: 10 }}>confirm?</span>}
+        </button>
       </div>
       <div className="library-card-progress">
         <div className="library-card-bar">

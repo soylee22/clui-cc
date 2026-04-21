@@ -214,3 +214,16 @@ export function saveAnnotations(slug: string, data: AnnotationsFile): void {
   writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
   renameSync(tmp, target)
 }
+
+/** Recursively delete a book's reading directory. Double-guarded by
+ * the slug regex AND the path-traversal check so nothing outside
+ * ~/SecondBrain/reading/ can be touched even if an attacker forged a
+ * slug through the renderer. */
+export function deleteBook(slug: string): void {
+  if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error(`Invalid slug: ${slug}`)
+  const dir = ensureSafe(join(READING_ROOT, slug))
+  if (dir === READING_ROOT) throw new Error('refusing to delete reading root')
+  if (!existsSync(dir)) return
+  const { rmSync } = require('node:fs') as typeof import('node:fs')
+  rmSync(dir, { recursive: true, force: true })
+}

@@ -214,9 +214,86 @@ function detectEveryH2(lines) {
   return chapters
 }
 
+/** Try detector E — TOC-driven. Scans the whole document for
+ * `[Chapter N / Part N / Section N](#anchor)` style links (which only
+ * appear inside the TOC — the body doesn't use chapter-numbered links
+ * within prose). Dedupes, then splits the body on `[]{#anchor}`
+ * occurrences. Handles Knopf/Penguin/O'Reilly/most mainstream EPUBs
+ * that encode chapter boundaries via anchors rather than headings.
+ *
+ * This is simpler and more robust than trying to track pandoc fenced
+ * div depth — those fences nest in wildly inconsistent ways across
+ * publishers. The TOC-link pattern itself is a reliable signal.
+ */
+function detectToc(lines) {
+  const linkRe = /\[([^\[\]]{1,80})\]\(#([^)]+)\)/g
+  const seen = new Set()
+  const pairs = []
+  for (const line of lines) {
+    let m
+    linkRe.lastIndex = 0
+    while ((m = linkRe.exec(line)) !== null) {
+      const title = stripHeadingText(m[1]).trim()
+      const anchor = m[2]
+      if (!anchor || seen.has(anchor)) continue
+      // Keep only chapter-like link texts OR anchors that look like
+      // chapter files. Front-matter items (epigraph, copyright) are
+      // filtered later by body-length.
+      const looksLikeChapter =
+        /^(Chapter|Ch\.?|Part|Section|Prologue|Epilogue|Introduction|Preface|Foreword)\s+[\divxlcIVXLC]*/i.test(title)
+        || /^\d+[\.:\s]/.test(title)
+        || /^[IVXLCDM]{1,6}[\.:\s]/.test(title)
+        || /[_.\/]c\d{1,3}[_.]/i.test(anchor)
+        || /[_.\/]p\d{1,3}[_.]/i.test(anchor)
+      if (!looksLikeChapter) continue
+      seen.add(anchor)
+      pairs.push({ title, anchor })
+    }
+  }
+  if (pairs.length < 2) return []
+
+  const chapterLike = pairs
+
+  // Find the body-line index where each anchor first appears as a bare
+  // anchor span `[]{#<anchor> ...}`. Skip the TOC occurrences (they're
+  // link targets, not the anchor definition). We take the LAST bare
+  // occurrence for each anchor in case the TOC repeats the pattern — the
+  // chapter body anchor is always later than the TOC link.
+  const anchorRe = (a) => new RegExp('\\[\\]\\{#' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[\\s}]|$)')
+  const anchorLine = new Map()
+  for (const { anchor } of chapterLike) {
+    const re = anchorRe(anchor)
+    for (let i = 0; i < lines.length; i++) {
+      if (re.test(lines[i])) anchorLine.set(anchor, i)
+    }
+  }
+  // Drop any chapters whose anchor isn't actually present in the body.
+  const located = chapterLike.filter((p) => anchorLine.has(p.anchor))
+  if (located.length < 2) return []
+
+  // 5. Sort by body position, slice between consecutive anchors.
+  located.sort((a, b) => anchorLine.get(a.anchor) - anchorLine.get(b.anchor))
+  const chapters = []
+  for (let i = 0; i < located.length; i++) {
+    const startLine = anchorLine.get(located[i].anchor)
+    const endLine = i + 1 < located.length ? anchorLine.get(located[i + 1].anchor) : lines.length
+    const bodyLines = lines.slice(startLine, endLine)
+    // Strip the anchor span line itself from the body to keep prose clean.
+    const clean = bodyLines.filter((l) => !anchorRe(located[i].anchor).test(l))
+    // Prefer a title derived from the anchor's chapter number when the
+    // TOC title is just "Chapter N" (common), to keep things consistent.
+    let title = located[i].title
+    const numMatch = located[i].anchor.match(/c(\d{1,3})/)
+    const number = numMatch ? parseInt(numMatch[1], 10) : i + 1
+    chapters.push({ number, title, bodyLines: clean, inNotes: false })
+  }
+  return chapters
+}
+
 const lines = flat.split('\n')
-let chapters = detectAmmous(lines)
-let strategy = 'ammous'
+let chapters = detectToc(lines)
+let strategy = 'toc'
+if (chapters.length < 2) { chapters = detectAmmous(lines); strategy = 'ammous' }
 if (chapters.length < 2) { chapters = detectChapterN(lines); strategy = 'chapter-n' }
 if (chapters.length < 2) { chapters = detectEveryH1(lines); strategy = 'every-h1' }
 if (chapters.length < 2) { chapters = detectEveryH2(lines); strategy = 'every-h2' }
