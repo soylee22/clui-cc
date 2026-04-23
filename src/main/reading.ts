@@ -219,6 +219,35 @@ export function saveAnnotations(slug: string, data: AnnotationsFile): void {
  * the slug regex AND the path-traversal check so nothing outside
  * ~/SecondBrain/reading/ can be touched even if an attacker forged a
  * slug through the renderer. */
+export interface ChapterSummary {
+  chapter: number
+  title: string | null
+  recap: string
+  so_far: string
+  motifs: string[]
+  characters_introduced: string[]
+  open_questions: string[]
+  created: string
+}
+
+export interface SummariesFile {
+  version: number
+  book: string
+  chapters: ChapterSummary[]
+}
+
+/** Load chapter summaries if present. Empty file if not. */
+export function loadSummaries(slug: string): SummariesFile {
+  if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error(`Invalid slug: ${slug}`)
+  const path = ensureSafe(join(READING_ROOT, slug, 'summaries.json'))
+  if (!existsSync(path)) return { version: 1, book: slug, chapters: [] }
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8'))
+    if (Array.isArray(parsed?.chapters)) return parsed as SummariesFile
+  } catch {}
+  return { version: 1, book: slug, chapters: [] }
+}
+
 export function deleteBook(slug: string): void {
   if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error(`Invalid slug: ${slug}`)
   const dir = ensureSafe(join(READING_ROOT, slug))

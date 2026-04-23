@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch, Sparkle } from '@phosphor-icons/react'
+import { Coffee, BookOpen, Lightning, Highlighter, Trash, PaperPlaneTilt, CircleNotch, Sparkle, FilmSlate, Compass } from '@phosphor-icons/react'
 import type { Annotation, MarginRegister } from '../../stores/readingStore'
 import { useReadingStore } from '../../stores/readingStore'
 
@@ -21,6 +21,8 @@ const REGISTER_META: Record<MarginRegister, { label: string; Icon: typeof Coffee
   chatty: { label: 'chatty', Icon: Coffee },
   scholarly: { label: 'scholarly', Icon: BookOpen },
   corrective: { label: 'but wait', Icon: Lightning },
+  recap: { label: 'it happened', Icon: FilmSlate },
+  'so-far': { label: 'so far', Icon: Compass },
 }
 
 export function MarginCard({ annotation }: { annotation: Annotation }) {
@@ -39,6 +41,48 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
   const thread = annotation.thread ?? []
   const hasThread = thread.length > 0
   const streamingText = streaming ?? ''
+
+  if (annotation.type === 'chapter-recap' || annotation.type === 'so-far') {
+    const isRecap = annotation.type === 'chapter-recap'
+    const { label, Icon } = REGISTER_META[isRecap ? 'recap' : 'so-far']
+    return (
+      <div
+        className={`margin-card margin-summary margin-summary-${isRecap ? 'recap' : 'sofar'} ${expanded ? 'is-expanded' : 'is-collapsed'}`}
+        data-annotation-id={annotation.id}
+        data-paragraph-id={annotation.paragraph_id}
+        onClick={() => setActiveAnnotation(expanded ? null : annotation.id)}
+      >
+        <div className="margin-card-head">
+          <Icon size={14} weight="duotone" className="margin-card-icon" />
+          <span className="margin-card-label">{label}</span>
+        </div>
+        <div className="margin-card-body">
+          <MarginMarkdown>{annotation.claude_note ?? ''}</MarginMarkdown>
+        </div>
+        {expanded && Array.isArray(annotation.motifs) && annotation.motifs.length > 0 && (
+          <MetaChipList label="Motifs" items={annotation.motifs} />
+        )}
+        {expanded && Array.isArray(annotation.characters_introduced) && annotation.characters_introduced.length > 0 && (
+          <MetaChipList label="New characters" items={annotation.characters_introduced} />
+        )}
+        {expanded && Array.isArray(annotation.open_questions) && annotation.open_questions.length > 0 && (
+          <MetaChipList label="Open" items={annotation.open_questions} />
+        )}
+        {(expanded || hasThread) && (
+          <ThreadView thread={thread} streamingText={isReplying ? streamingText : null} />
+        )}
+        {expanded && (
+          <ReplyComposer
+            annotationId={annotation.id}
+            disabled={anyReplyInFlight}
+            isSelfReplying={isReplying}
+            placeholder={isRecap ? 'ask about this chapter · ⌘↵' : 'ask about where we are · ⌘↵'}
+            onSubmit={(t) => replyToAnnotation(annotation.id, t)}
+          />
+        )}
+      </div>
+    )
+  }
 
   if (annotation.type === 'highlight') {
     return (
@@ -138,6 +182,19 @@ export function MarginCard({ annotation }: { annotation: Annotation }) {
           onSubmit={(t) => replyToAnnotation(annotation.id, t)}
         />
       )}
+    </div>
+  )
+}
+
+function MetaChipList({ label, items }: { label: string; items: string[] }) {
+  return (
+    <div className="margin-meta-list">
+      <div className="margin-meta-label">{label}</div>
+      <div className="margin-meta-chips">
+        {items.map((item, i) => (
+          <span key={i} className="margin-meta-chip">{item}</span>
+        ))}
+      </div>
     </div>
   )
 }

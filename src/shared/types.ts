@@ -405,6 +405,7 @@ export const IPC = {
   READING_ADD_BOOK_PROGRESS: 'clui:reading-add-book-progress',
   READING_DISTIL_TO_WIKI: 'clui:reading-distil-to-wiki',
   READING_DELETE_BOOK: 'clui:reading-delete-book',
+  READING_LOAD_SUMMARIES: 'clui:reading-load-summaries',
 
   // Legacy (kept for backward compat during migration)
   STREAM_EVENT: 'clui:stream-event',

@@ -759,6 +759,60 @@ html[data-clui-mode="reading"].dark .margin-card.register-corrective .margin-car
   color: var(--reading-ink);
 }
 
+/* ─── Chapter-recap + so-far cards — end-of-chapter summary pins ─── */
+.margin-card.margin-summary {
+  background: color-mix(in srgb, var(--reading-paper-rail) 70%, #4A8580 18%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #4A8580 60%);
+  border-left-width: 3px;
+  padding-left: 11px;
+  margin-top: 14px;
+}
+.margin-card.margin-summary-recap {
+  border-left-color: #4A8580;
+}
+.margin-card.margin-summary-sofar {
+  border-left-color: #6F4F96;
+  background: color-mix(in srgb, var(--reading-paper-rail) 72%, #6F4F96 16%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #6F4F96 60%);
+}
+.margin-card.margin-summary .margin-card-head { color: #2F6561; }
+.margin-card.margin-summary-sofar .margin-card-head { color: #4E3770; }
+html[data-clui-mode="reading"].dark .margin-card.margin-summary {
+  background: color-mix(in srgb, var(--reading-paper-rail) 70%, #7DB5B0 15%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #7DB5B0 55%);
+}
+html[data-clui-mode="reading"].dark .margin-card.margin-summary-sofar {
+  background: color-mix(in srgb, var(--reading-paper-rail) 72%, #A689D0 15%);
+  border-color: color-mix(in srgb, var(--reading-rule) 40%, #A689D0 55%);
+}
+html[data-clui-mode="reading"].dark .margin-card.margin-summary .margin-card-head { color: #9ED1CC; }
+html[data-clui-mode="reading"].dark .margin-card.margin-summary-sofar .margin-card-head { color: #C9AFE8; }
+.margin-card.margin-summary .margin-card-body {
+  font-family: var(--reading-serif);
+  font-size: 13px;
+  color: var(--reading-ink);
+}
+
+.margin-meta-list { margin-top: 10px; }
+.margin-meta-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--reading-ink-faint);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.margin-meta-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.margin-meta-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reading-paper) 80%, currentColor 5%);
+  border: 1px solid var(--reading-rule);
+  color: var(--reading-ink);
+  font-family: var(--reading-serif);
+}
+
 /* ─── Highlight card — user marks ─── */
 .margin-card.margin-highlight {
   background: color-mix(in srgb, var(--reading-paper-rail) 80%, #FFD76B 18%);

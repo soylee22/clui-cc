@@ -8,7 +8,7 @@ import { ensureSkills, type SkillStatus } from './skills/installer'
 import { fetchCatalog, listInstalled, installPlugin, uninstallPlugin } from './marketplace/catalog'
 import { log as _log, LOG_FILE, flushLogs } from './logger'
 import { getCliEnv } from './cli-env'
-import { listBooks as readingListBooks, listBooksWithProgress as readingListBooksWithProgress, loadBook as readingLoadBook, loadChapter as readingLoadChapter, appendSession as readingAppendSession, loadAnnotations as readingLoadAnnotations, saveAnnotations as readingSaveAnnotations, deleteBook as readingDeleteBook, type AnnotationsFile } from './reading'
+import { listBooks as readingListBooks, listBooksWithProgress as readingListBooksWithProgress, loadBook as readingLoadBook, loadChapter as readingLoadChapter, appendSession as readingAppendSession, loadAnnotations as readingLoadAnnotations, saveAnnotations as readingSaveAnnotations, loadSummaries as readingLoadSummaries, deleteBook as readingDeleteBook, type AnnotationsFile } from './reading'
 import { spawn } from 'node:child_process'
 import { IPC } from '../shared/types'
 import type { RunOptions, NormalizedEvent, EnrichedError } from '../shared/types'
@@ -1287,6 +1287,10 @@ function shortDescription(full: string): string {
   if (s.length > 140) s = s.slice(0, 137).trimEnd() + '…'
   return s
 }
+
+ipcMain.handle(IPC.READING_LOAD_SUMMARIES, (_event, slug: string) => {
+  try { return readingLoadSummaries(slug) } catch (e) { log(`reading-load-summaries: ${String(e)}`); return { version: 1, book: slug, chapters: [] } }
+})
 
 ipcMain.handle(IPC.READING_DELETE_BOOK, (_event, slug: string) => {
   try { readingDeleteBook(slug); return { ok: true } } catch (e) { return { ok: false, error: String(e) } }

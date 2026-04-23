@@ -19,9 +19,21 @@ export function MarginaliaRail() {
     if (chapterNumber == null) return []
     const pad = String(chapterNumber).padStart(2, '0')
     const prefix = `ch-${pad}-`
+    // Sort order: regular pins by paragraph position, then chapter-recap
+    // before so-far at the very end so the narrative arc reads bottom-up.
+    const weight = (a: typeof annotations[number]) => {
+      if (a.type === 'chapter-recap') return 2
+      if (a.type === 'so-far') return 3
+      return 1
+    }
     return annotations
       .filter((a) => a.paragraph_id.startsWith(prefix))
-      .sort((a, b) => a.paragraph_id.localeCompare(b.paragraph_id) || a.created.localeCompare(b.created))
+      .sort((a, b) => {
+        const wa = weight(a)
+        const wb = weight(b)
+        if (wa !== wb) return wa - wb
+        return a.paragraph_id.localeCompare(b.paragraph_id) || a.created.localeCompare(b.created)
+      })
   }, [annotations, chapterNumber])
 
   // When activeId changes (including clicks from inline marks), scroll

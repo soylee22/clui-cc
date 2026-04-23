@@ -60,6 +60,20 @@ export interface CluiAPI {
   readingAppendSession(slug: string, entry: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
   readingLoadAnnotations(slug: string): Promise<{ version: number; book: string; annotations: Array<Record<string, unknown>> }>
   readingSaveAnnotations(slug: string, data: { version: number; book: string; annotations: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string }>
+  readingLoadSummaries(slug: string): Promise<{
+    version: number
+    book: string
+    chapters: Array<{
+      chapter: number
+      title: string | null
+      recap: string
+      so_far: string
+      motifs: string[]
+      characters_introduced: string[]
+      open_questions: string[]
+      created: string
+    }>
+  }>
   /** Pop a file picker for an EPUB. Returns the absolute path, or null
    * if cancelled. */
   readingPickEpub(): Promise<string | null>
@@ -151,6 +165,7 @@ const api: CluiAPI = {
   readingAppendSession: (slug, entry) => ipcRenderer.invoke(IPC.READING_APPEND_SESSION, { slug, entry }),
   readingLoadAnnotations: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_ANNOTATIONS, slug),
   readingSaveAnnotations: (slug, data) => ipcRenderer.invoke(IPC.READING_SAVE_ANNOTATIONS, { slug, data }),
+  readingLoadSummaries: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_SUMMARIES, slug),
   readingPickEpub: () => ipcRenderer.invoke(IPC.READING_PICK_EPUB),
   readingAddBook: (opts) => ipcRenderer.invoke(IPC.READING_ADD_BOOK, opts),
   onReadingAddBookProgress: (callback) => {

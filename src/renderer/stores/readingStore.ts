@@ -71,7 +71,7 @@ export interface Manifest {
 
 export type VoiceRegister = 'scholarly' | 'socratic' | 'embodied-alden' | 'embodied-ammous'
 
-export type MarginRegister = 'chatty' | 'scholarly' | 'corrective'
+export type MarginRegister = 'chatty' | 'scholarly' | 'corrective' | 'recap' | 'so-far'
 
 export interface AnnotationThreadTurn {
   role: 'lee' | 'claude'
@@ -82,7 +82,7 @@ export interface AnnotationThreadTurn {
 export interface Annotation {
   id: string
   paragraph_id: string
-  type: 'margin-pin' | 'highlight' | 'resonance'
+  type: 'margin-pin' | 'highlight' | 'resonance' | 'chapter-recap' | 'so-far'
   register: MarginRegister
   voice: VoiceRegister
   source: 'claude-preannotation' | 'lee' | 'claude-reply'
@@ -95,9 +95,14 @@ export interface Annotation {
    * a chapter shorthand like `ch-02`.
    */
   book_refs?: string[]
-  text_span?: { start: number; end: number; excerpt: string }
+  text_span?: { start: number; end: number; excerpt: string } | null
   note?: string
   thread?: AnnotationThreadTurn[]
+  /** Attached by chapter-recap / so-far pins — structured lists the
+   * card renders as chips beneath the main note. */
+  motifs?: string[]
+  characters_introduced?: string[]
+  open_questions?: string[]
   echo_targets?: Array<{ source: string; chapter?: string; paragraph_id?: string; page?: string; anchor?: string; agreement?: 'full' | 'partial' | 'contradiction' | 'corrective' }>
 }
 
@@ -218,31 +223,57 @@ async function resolveReadingProjectPath(): Promise<string> {
 }
 
 /** The system prompt injected into the reading dialogue tab. Sets Claude
- * up as the margin annotator — he's already left the pre-annotation Lee
- * is replying to, and now they're in live conversation about it. */
-function buildReadingSystemPrompt(meta: BookMeta | null, chapterTitle: string, chapterNumber: number | null): string {
+ * up as the margin annotator with full chapter + prior-chapter memory so
+ * he can engage with wider context when Lee replies. */
+function buildReadingSystemPrompt(
+  meta: BookMeta | null,
+  chapterTitle: string,
+  chapterNumber: number | null,
+  fullChapterMarkdown: string | null,
+  priorSummaries: Array<{ chapter: number; title: string | null; recap: string; so_far: string; motifs: string[] }>,
+): string {
   const bookTitle = meta?.title ?? 'this book'
   const author = meta?.author ?? 'the author'
   const wikiRef = meta?.wiki_reference ?? ''
+
+  const priorBlock = priorSummaries.length > 0
+    ? [
+        'PRIOR CHAPTER MEMORY (what Lee has already read):',
+        ...priorSummaries
+          .filter((s) => chapterNumber == null || s.chapter < chapterNumber)
+          .sort((a, b) => a.chapter - b.chapter)
+          .map((s) => `  Ch ${s.chapter}${s.title ? ` — ${s.title}` : ''}: ${s.recap}${s.motifs?.length ? `\n    Motifs: ${s.motifs.join('; ')}` : ''}`),
+      ].join('\n')
+    : ''
+
+  const chapterBlock = fullChapterMarkdown
+    ? `CURRENT CHAPTER (full text — you have access to every paragraph so you can engage with the wider arc, not just the one Lee pointed at):\n\n${fullChapterMarkdown.slice(0, 12000)}`
+    : ''
+
   return [
     `You are Lee's margin companion for "${bookTitle}" by ${author}.`,
     `Currently reading: Chapter ${chapterNumber ?? '?'} — ${chapterTitle}.`,
     wikiRef ? `Book wiki entry: ${wikiRef}. You can reach other SecondBrain wiki pages for cross-references.` : '',
     '',
-    `Lee is reading with your pre-annotations visible on the page as coloured pen strokes. He is now replying to one specific annotation of yours. Respond in the same REGISTER you wrote the annotation in:`,
-    `- CHATTY (amber): informal, gut-reactive, like texting a friend.`,
-    `- SCHOLARLY (ink blue): precise, academic, cross-reference-aware.`,
-    `- CORRECTIVE (scarlet): substantive pushback — when Lee's reply weakens your corrective or reinforces it.`,
+    priorBlock,
+    '',
+    chapterBlock,
+    '',
+    `Lee is replying to ONE annotation of yours. Use the wider context above to engage properly — don't pretend you only see the one paragraph. Respond in the same REGISTER you wrote the annotation in:`,
+    `- CHATTY (plum): informal, gut-reactive, like texting a friend.`,
+    `- SCHOLARLY (ink blue): precise, analytical, cross-reference-aware.`,
+    `- CORRECTIVE (scarlet): substantive pushback.`,
+    `- RECAP / SO-FAR: if the reply is on a chapter-recap or so-far card, hold to neutral summary voice — Lee's asking about the plot state, not your opinion.`,
     '',
     `Rules:`,
-    `1. Keep replies 30-120 words. This is a margin, not an essay.`,
-    `2. British English. No markdown headings, no lists of >3 items. Inline emphasis OK.`,
-    `3. Refer to the specific clause Lee highlighted — don't drift onto generic book themes.`,
-    `4. If you want to cite a wiki page use [[entity-slug]] format.`,
-    `5. If you want to point Lee to another part of the book use (ch-NN) or (ch-NN-NNN).`,
-    `6. Don't introduce yourself or sign off. You are already in conversation.`,
-    `7. Never use the Task/Agent tool — answer directly.`,
-    `8. **First person only.** "I think", "my hunch is", "I'd push back on". NEVER write "your view", "you think X", or attribute opinions to Lee. You are the margin annotator, he is the reader. He tells you what HE thinks; you tell him what YOU think.`,
+    `1. 30-120 words. Margin, not essay.`,
+    `2. British English. No markdown headings, lists of >3 items. Inline emphasis OK.`,
+    `3. Anchor to the specific clause but use prior chapters + full chapter context freely. "The shadow motif returns here" is great when true; "this echoes ch 3" only when genuinely true.`,
+    `4. Wiki citations in [[entity-slug]] format; cross-refs to other parts of the book in (ch-NN) or (ch-NN-NNN).`,
+    `5. No introductions, no sign-offs. Already in conversation.`,
+    `6. Never Task/Agent tool — answer directly.`,
+    `7. **First person only.** "I think", "my hunch is". NEVER "your view", "you think X", or attribute opinions to Lee. He tells you what HE thinks; you tell him what YOU think.`,
+    `8. No spoilers. You haven't read past the current chapter — don't invent what comes later.`,
   ].filter(Boolean).join('\n')
 }
 
@@ -550,8 +581,6 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     if (!trimmed) return
     const state = get()
     if (state.dialogue.pendingAnnotationId) {
-      // Another reply is already in flight. Queue is not supported in this
-      // slice — surface a visible cue by returning early.
       return
     }
     if (!state.dialogue.tabId) await get().initDialogueTab()
@@ -561,10 +590,24 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     const ann = state.annotations.find((a) => a.id === id)
     if (!ann) return
 
-    // Compose context
     const chapterTitle = state.manifest?.chapters.find((c) => c.number === state.chapterNumber)?.title ?? ''
     const paragraphText = state.chapterMarkdown ? paragraphTextFromMarkdown(state.chapterMarkdown, ann.paragraph_id) : ''
     const priorThread = ann.thread ?? []
+
+    // Load prior-chapter summaries for cross-chapter context in the system prompt.
+    let priorSummaries: Array<{ chapter: number; title: string | null; recap: string; so_far: string; motifs: string[] }> = []
+    if (state.activeSlug) {
+      try {
+        const file = await window.clui.readingLoadSummaries(state.activeSlug)
+        priorSummaries = (file.chapters ?? []).map((c) => ({
+          chapter: c.chapter,
+          title: c.title ?? null,
+          recap: c.recap ?? '',
+          so_far: c.so_far ?? '',
+          motifs: Array.isArray(c.motifs) ? c.motifs : [],
+        }))
+      } catch {}
+    }
 
     const leeTurn: AnnotationThreadTurn = { role: 'lee', ts: new Date().toISOString(), text: trimmed }
     const claudePlaceholder: AnnotationThreadTurn = { role: 'claude', ts: new Date().toISOString(), text: '' }
@@ -576,7 +619,13 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
       streamingReplies: { ...s.streamingReplies, [id]: '' },
     }))
 
-    const systemPrompt = buildReadingSystemPrompt(state.meta, chapterTitle, state.chapterNumber)
+    const systemPrompt = buildReadingSystemPrompt(
+      state.meta,
+      chapterTitle,
+      state.chapterNumber,
+      state.chapterMarkdown,
+      priorSummaries,
+    )
     const userPrompt = buildReplyUserPrompt(ann, paragraphText, trimmed, priorThread)
     const projectPath = await resolveReadingProjectPath()
 
