@@ -59,7 +59,7 @@ export interface CluiAPI {
   readingLoadChapter(slug: string, file: string): Promise<string>
   readingAppendSession(slug: string, entry: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
   readingLoadAnnotations(slug: string): Promise<{ version: number; book: string; annotations: Array<Record<string, unknown>> }>
-  readingSaveAnnotations(slug: string, data: { version: number; book: string; annotations: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string }>
+  readingSaveAnnotations(slug: string, data: { version: number; book: string; annotations: Array<Record<string, unknown>> }, loadedAt?: string): Promise<{ ok: boolean; error?: string }>
   readingLoadSummaries(slug: string): Promise<{
     version: number
     book: string
@@ -164,7 +164,7 @@ const api: CluiAPI = {
   readingLoadChapter: (slug, file) => ipcRenderer.invoke(IPC.READING_LOAD_CHAPTER, { slug, file }),
   readingAppendSession: (slug, entry) => ipcRenderer.invoke(IPC.READING_APPEND_SESSION, { slug, entry }),
   readingLoadAnnotations: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_ANNOTATIONS, slug),
-  readingSaveAnnotations: (slug, data) => ipcRenderer.invoke(IPC.READING_SAVE_ANNOTATIONS, { slug, data }),
+  readingSaveAnnotations: (slug, data, loadedAt) => ipcRenderer.invoke(IPC.READING_SAVE_ANNOTATIONS, { slug, data, loadedAt }),
   readingLoadSummaries: (slug) => ipcRenderer.invoke(IPC.READING_LOAD_SUMMARIES, slug),
   readingPickEpub: () => ipcRenderer.invoke(IPC.READING_PICK_EPUB),
   readingAddBook: (opts) => ipcRenderer.invoke(IPC.READING_ADD_BOOK, opts),

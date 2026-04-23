@@ -1535,8 +1535,8 @@ ipcMain.handle(IPC.READING_APPEND_SESSION, (_event, { slug, entry }: { slug: str
 ipcMain.handle(IPC.READING_LOAD_ANNOTATIONS, (_event, slug: string) => {
   try { return readingLoadAnnotations(slug) } catch (e) { log(`reading-load-annotations: ${String(e)}`); throw e }
 })
-ipcMain.handle(IPC.READING_SAVE_ANNOTATIONS, (_event, { slug, data }: { slug: string; data: AnnotationsFile }) => {
-  try { readingSaveAnnotations(slug, data); return { ok: true } } catch (e) { log(`reading-save-annotations: ${String(e)}`); return { ok: false, error: String(e) } }
+ipcMain.handle(IPC.READING_SAVE_ANNOTATIONS, (_event, { slug, data, loadedAt }: { slug: string; data: AnnotationsFile; loadedAt?: string }) => {
+  try { readingSaveAnnotations(slug, data, loadedAt); return { ok: true } } catch (e) { log(`reading-save-annotations: ${String(e)}`); return { ok: false, error: String(e) } }
 })
 
 ipcMain.handle(IPC.LIST_SKILLS, async () => {

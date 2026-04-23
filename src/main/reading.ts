@@ -202,16 +202,52 @@ export function loadAnnotations(slug: string): AnnotationsFile {
 }
 
 /**
- * Atomic write: serialise to a tmp file in the same directory, then rename.
- * Prevents half-written annotations.json from corrupting on crash.
+ * Atomic write with merge semantics.
+ *
+ * The renderer owns its in-memory annotations snapshot but external
+ * writers (preannotate-chapter.mjs, and in future book-to-reading
+ * background runs) can modify annotations.json while the reading
+ * window is open. A naive overwrite loses those external writes.
+ *
+ * Rule: renderer's snapshot is authoritative for annotations that
+ * exist in both places (so edits/deletes propagate correctly), but
+ * any annotation on disk that the renderer doesn't know about AND
+ * that was created AFTER the renderer loaded is preserved.
+ *
+ * `loadedAt` is the ISO timestamp the renderer captured on load; any
+ * disk annotation with `created > loadedAt` is treated as a fresh
+ * external write and preserved.
  */
-export function saveAnnotations(slug: string, data: AnnotationsFile): void {
+export function saveAnnotations(slug: string, data: AnnotationsFile, loadedAt?: string): void {
   if (!/^[a-z0-9-]+$/i.test(slug)) throw new Error(`Invalid slug: ${slug}`)
   const dir = ensureSafe(join(READING_ROOT, slug))
   mkdirSync(dir, { recursive: true })
   const target = join(dir, 'annotations.json')
+
+  let merged: AnnotationsFile = data
+  if (existsSync(target) && loadedAt) {
+    try {
+      const disk = JSON.parse(readFileSync(target, 'utf8')) as AnnotationsFile
+      if (Array.isArray(disk.annotations)) {
+        const rendererIds = new Set(data.annotations.map((a: any) => a?.id).filter(Boolean))
+        const freshExternal = disk.annotations.filter((a: any) => {
+          if (!a || typeof a !== 'object') return false
+          if (!a.id || rendererIds.has(a.id)) return false
+          const created = typeof a.created === 'string' ? a.created : ''
+          return created > loadedAt
+        })
+        if (freshExternal.length > 0) {
+          merged = { ...data, annotations: [...data.annotations, ...freshExternal] }
+        }
+      }
+    } catch {
+      // If disk is malformed, just write the renderer snapshot — better to
+      // lose some external state than to refuse the save outright.
+    }
+  }
+
   const tmp = target + '.tmp'
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8')
+  writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8')
   renameSync(tmp, target)
 }
 

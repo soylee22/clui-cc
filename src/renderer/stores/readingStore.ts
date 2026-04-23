@@ -150,6 +150,11 @@ interface ReadingState {
 
   // ─── Annotations ───
   annotations: Annotation[]
+  /** ISO timestamp when the current book's annotations were loaded
+   * from disk. Passed on every save so main-process saveAnnotations
+   * can merge in any external writes (e.g. background pre-annotation
+   * runs) that landed after this point, instead of clobbering them. */
+  annotationsLoadedAt: string | null
   activeAnnotationId: string | null
 
   // ─── Live Claude dialogue (Step 5) ───
@@ -365,14 +370,14 @@ function saveBookmark(slug: string, bm: Bookmark): void {
  * and long enough to coalesce quick edits.
  */
 let saveTimer: ReturnType<typeof setTimeout> | null = null
-function flushAnnotations(slug: string, annotations: Annotation[]) {
+function flushAnnotations(slug: string, annotations: Annotation[], loadedAt: string | null) {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
     void window.clui.readingSaveAnnotations(slug, {
       version: 1,
       book: slug,
       annotations: annotations as unknown as Array<Record<string, unknown>>,
-    })
+    }, loadedAt ?? undefined)
     saveTimer = null
   }, 250)
 }
@@ -404,6 +409,7 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   lastPid: null,
   voice: 'scholarly',
   annotations: [],
+  annotationsLoadedAt: null,
   activeAnnotationId: null,
   dialogue: { tabId: null, pendingAnnotationId: null, pendingRequestId: null },
   streamingReplies: {},
@@ -470,6 +476,9 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
     const chapter = manifest.chapters.find((c) => c.number === number)
     if (!chapter) return
     set({ loadingChapter: true })
+    // Refresh annotations from disk on every chapter open so background
+    // pre-annotation runs (landing mid-read) show up without a full reload.
+    void get().loadAnnotations(activeSlug)
     const md = await window.clui.readingLoadChapter(activeSlug, chapter.file)
     const bookmark = loadBookmark(activeSlug)
     const resumePid =
@@ -504,34 +513,37 @@ export const useReadingStore = create<ReadingState>((set, get) => ({
   loadAnnotations: async (slug) => {
     try {
       const data = await window.clui.readingLoadAnnotations(slug)
-      set({ annotations: (data.annotations as unknown as Annotation[]) ?? [] })
+      set({
+        annotations: (data.annotations as unknown as Annotation[]) ?? [],
+        annotationsLoadedAt: new Date().toISOString(),
+      })
     } catch {
-      set({ annotations: [] })
+      set({ annotations: [], annotationsLoadedAt: new Date().toISOString() })
     }
   },
 
   addAnnotation: async (annotation) => {
-    const { activeSlug, annotations } = get()
+    const { activeSlug, annotations, annotationsLoadedAt } = get()
     if (!activeSlug) return
     const next = [...annotations, annotation]
     set({ annotations: next })
-    flushAnnotations(activeSlug, next)
+    flushAnnotations(activeSlug, next, annotationsLoadedAt)
   },
 
   updateAnnotation: async (id, patch) => {
-    const { activeSlug, annotations } = get()
+    const { activeSlug, annotations, annotationsLoadedAt } = get()
     if (!activeSlug) return
     const next = annotations.map((a) => (a.id === id ? { ...a, ...patch } : a))
     set({ annotations: next })
-    flushAnnotations(activeSlug, next)
+    flushAnnotations(activeSlug, next, annotationsLoadedAt)
   },
 
   deleteAnnotation: async (id) => {
-    const { activeSlug, annotations } = get()
+    const { activeSlug, annotations, annotationsLoadedAt } = get()
     if (!activeSlug) return
     const next = annotations.filter((a) => a.id !== id)
     set({ annotations: next, activeAnnotationId: get().activeAnnotationId === id ? null : get().activeAnnotationId })
-    flushAnnotations(activeSlug, next)
+    flushAnnotations(activeSlug, next, annotationsLoadedAt)
   },
 
   setActiveAnnotation: (id) => set({ activeAnnotationId: id }),
