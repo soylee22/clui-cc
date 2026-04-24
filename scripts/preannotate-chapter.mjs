@@ -449,12 +449,50 @@ async function main() {
     console.error('must supply --chapter <n> or --all')
     process.exit(1)
   }
+  // Stop-after-N-consecutive-failures guard. The Claude CLI returns
+  // exit 1 with empty stderr when the 5-hour session quota is exhausted;
+  // without this guard a long --all run burns through every remaining
+  // chapter trying the same doomed request. Three strikes = halt.
+  let consecutiveFails = 0
   for (const n of chapters) {
+    let chapterFailed = false
     try {
+      const before = fileAnnotationsCountFor(args.book, n)
       await preannotateChapter(args.book, n, args)
+      const after = fileAnnotationsCountFor(args.book, n)
+      if (after <= before) {
+        chapterFailed = true
+      }
     } catch (e) {
+      chapterFailed = true
       console.error(`ch ${n} failed: ${e.message}`)
     }
+    if (chapterFailed) {
+      consecutiveFails += 1
+      if (consecutiveFails >= 3) {
+        console.error(`\n✗ Halting: ${consecutiveFails} consecutive chapter failures. Likely a Claude CLI session quota or auth issue.`)
+        console.error(`   Last chapter attempted: ${n}.`)
+        console.error(`   Resume later with: --book ${args.book} --all${args.replace ? ' --replace' : ''}`)
+        process.exit(2)
+      }
+    } else {
+      consecutiveFails = 0
+    }
+  }
+}
+
+/** Count annotations in annotations.json for a given chapter. Used by
+ * the consecutive-failure guard to detect chapters that went through
+ * but wrote zero new pins (summary + pins both failed). */
+function fileAnnotationsCountFor(bookSlug, chapterNum) {
+  try {
+    const path = join(READING_ROOT, bookSlug, 'annotations.json')
+    const raw = readFileSync(path, 'utf8')
+    const j = JSON.parse(raw)
+    const prefix = chapterPrefix(chapterNum)
+    return (j.annotations ?? []).filter((a) => a?.paragraph_id?.startsWith(prefix)).length
+  } catch {
+    return 0
   }
 }
 
